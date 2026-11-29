@@ -1,8 +1,8 @@
 {
-  "version": "5.1.84",
+  "version": "5.1.86",
   "platformPackageHashes": {
-    "aarch64-darwin": "sha512-OHanG7Sq0T6/x4FjQ+nsk9iCydiXWLvPrYJMtLmXql0vHGdoHiuH1BZBBiZErzdt8BqEbIiabHTfYE4nVghJSQ==",
-    "aarch64-linux": "sha512-OHanG7Sq0T6/x4FjQ+nsk9iCydiXWLvPrYJMtLmXql0vHGdoHiuH1BZBBiZErzdt8BqEbIiabHTfYE4nVghJSQ==",
-    "x86_64-linux": "sha512-OHanG7Sq0T6/x4FjQ+nsk9iCydiXWLvPrYJMtLmXql0vHGdoHiuH1BZBBiZErzdt8BqEbIiabHTfYE4nVghJSQ=="
+    "aarch64-darwin": "sha512-FV05s9fSzBCPTcKAXHx8aB6Ft5tZNMo4kDqrkaS8VBoce2Q2MlcaMPwuhO+fgmWCnXJLEAX68iwc3MfLXWquTQ==",
+    "aarch64-linux": "sha512-FV05s9fSzBCPTcKAXHx8aB6Ft5tZNMo4kDqrkaS8VBoce2Q2MlcaMPwuhO+fgmWCnXJLEAX68iwc3MfLXWquTQ==",
+    "x86_64-linux": "sha512-FV05s9fSzBCPTcKAXHx8aB6Ft5tZNMo4kDqrkaS8VBoce2Q2MlcaMPwuhO+fgmWCnXJLEAX68iwc3MfLXWquTQ=="
   }
 }
