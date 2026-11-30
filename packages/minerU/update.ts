@@ -5,7 +5,7 @@ import { updateVersionedNixpkgsPythonUvLock } from "coolheaded/update/uvLock.ts"
 
 const PYPI_PACKAGE_NAME = "mineru";
 const PIN_FILE_PATH = scriptPath("pin.json", import.meta.url);
-const PYTHON_PACKAGE = "python313";
+const PYTHON_PACKAGE = "python3";
 const REPOSITORY_ROOT_PATH = scriptPath("../../", import.meta.url);
 const UV_LOCK_FILE_PATH = scriptPath("uv.lock", import.meta.url);
 
@@ -17,7 +17,8 @@ runUpdateScript(import.meta.url, (args, runner) =>
     project: (version, pythonMinorVersion) => ({
       dependencies: [
         `mineru[torch,full]==${version}`,
-        "mineru-vl-utils[mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'"
+        "mineru-vl-utils[mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'",
+        "vllm>=0.29.0; sys_platform == 'linux'"
       ],
       extraBuildDependencies: {
         jieba: ["setuptools"]
