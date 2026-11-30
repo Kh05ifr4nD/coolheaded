@@ -1,0 +1,45 @@
+name: Cache GC
+permissions:
+  contents: read
+concurrency:
+  group: cache-gc
+  cancel-in-progress: false
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      dryRun:
+        description: "Compute GC plan without deleting any objects"
+        required: false
+        type: boolean
+        default: false
+      retentionDays:
+        description: "Rolling history retention window in days"
+        required: false
+        default: "21"
+      graceHours:
+        description: "Upload grace and tombstone delay in hours"
+        required: false
+        default: "24"
+jobs:
+  gcCache:
+    runs-on: ubuntu-24.04
+    environment: cache-publish
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@b97f05dcb019ddea06450a50ef6203d2fdc19fee # v31
+      - name: Run GC unit tests
+        run: nix shell --inputs-from . nixpkgs#bun -c bun test ./.github/cache/gc.test.ts
+      - name: Run Cloudflare R2 Nix cache GC
+        env:
+          GC_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dryRun }}
+          GC_GRACE_HOURS: ${{ inputs.graceHours || '24' }}
+          GC_RETENTION_DAYS: ${{ inputs.retentionDays || '21' }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: nix shell --inputs-from . nixpkgs#bun -c bun run .github/cache/gc.ts

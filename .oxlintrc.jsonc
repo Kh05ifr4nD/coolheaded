@@ -15,7 +15,7 @@
   "globals": {
     "Deno": "readonly"
   },
-  "ignorePatterns": [".generated/deno.d.ts", "tsReset.d.ts"],
+  "ignorePatterns": [".generated/deno.d.ts", "tsReset.d.ts", ".github/cache/*.ts"],
   "options": {
     "denyWarnings": true,
     "reportUnusedDisableDirectives": "error",

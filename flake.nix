@@ -1,6 +1,13 @@
 {
   description = "";
 
+  nixConfig = {
+    extra-substituters = [ "https://cache-nix.kh05ifr4nd.cc" ];
+    extra-trusted-public-keys = [
+      "cache-nix.kh05ifr4nd.cc-1:cdH3k6L7Oi9dP2PnSQhSu+VPaI+zEf/2CLiO3db3S7E="
+    ];
+  };
+
   inputs = {
     flakeParts.url = "github:hercules-ci/flake-parts";
     gitHooksNix = {
