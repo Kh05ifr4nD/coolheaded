@@ -10,9 +10,7 @@ import {
   runConcurrent
 } from "./r2.ts";
 
-const DEFAULT_UPSTREAM_CACHE = "https://cache.nixos.org";
 const NIX_CACHE_INFO_CONTENT = "StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 41\n";
-const COPY_CHUNK_SIZE = 200;
 const CHECK_CONCURRENCY = 16;
 
 async function execCapture(cmd: string[], extraEnv?: Record<string, string>): Promise<string> {
@@ -44,27 +42,6 @@ async function execInherit(cmd: string[], extraEnv?: Record<string, string>): Pr
   }
 }
 
-async function existsInUpstream(upstreamUrl: string, hash: string): Promise<boolean> {
-  const base = upstreamUrl.replace(/\/+$/, "");
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      const response = await fetch(`${base}/${hash}.narinfo`, {
-        method: "HEAD",
-        signal: AbortSignal.timeout(10_000)
-      });
-      if (response.status === 200) {
-        return true;
-      }
-      if (response.status === 404) {
-        return false;
-      }
-    } catch {
-      // Retry once, then fall back to uploading (safe default)
-    }
-  }
-  return false;
-}
-
 async function ensureNixCacheInfo(s3: ReturnType<typeof createR2Client>): Promise<void> {
   const file = s3.file("nix-cache-info");
   const exists = await s3.exists("nix-cache-info");
@@ -83,7 +60,6 @@ async function main(): Promise<void> {
   const system = requireEnv("TARGET_SYSTEM");
   const activatedChecksRaw = process.env.ACTIVATED_CHECKS?.trim() || "";
   const gitRev = process.env.GIT_REV?.trim() || process.env.GITHUB_SHA?.trim() || "unknown";
-  const upstreamUrl = process.env.UPSTREAM_SUBSTITUTER?.trim() || DEFAULT_UPSTREAM_CACHE;
   const signingKey = requireEnv("NIX_SIGNING_PRIVATE_KEY");
   const r2Config = createR2ConfigFromEnv();
   const s3 = createR2Client(r2Config);
@@ -150,41 +126,33 @@ async function main(): Promise<void> {
   }
 
   const closureList = [...allClosurePaths].sort();
+  const rootPathsList = [...rootPathSet].sort();
   console.log(
     `Resolved ${closureList.length} unique closure store paths across ${packagesToPublish.length} packages.`
   );
 
-  let skippedR2 = 0;
-  let skippedUpstream = 0;
-  const uploadFlags = await runConcurrent(closureList, CHECK_CONCURRENCY, async (storePath) => {
+  let alreadyInR2 = 0;
+  let missingInR2 = 0;
+  await runConcurrent(closureList, CHECK_CONCURRENCY, async (storePath) => {
     const hash = extractStoreHash(storePath);
     if (await s3.exists(`${hash}.narinfo`)) {
-      skippedR2 += 1;
-      return false;
+      alreadyInR2 += 1;
+    } else {
+      missingInR2 += 1;
     }
-    // Always ensure package root outputs exist in R2 so .latest pins remain self-contained
-    if (!rootPathSet.has(storePath) && (await existsInUpstream(upstreamUrl, hash))) {
-      skippedUpstream += 1;
-      return false;
-    }
-    return true;
   });
-
-  const pathsToUpload = closureList.filter((_, idx) => uploadFlags[idx]);
-  console.log(
-    `Dedup result: upload=${pathsToUpload.length}, alreadyInR2=${skippedR2}, upstreamCache=${skippedUpstream}`
-  );
+  console.log(`R2 state before upload: missing=${missingInR2}, alreadyInR2=${alreadyInR2}`);
 
   await ensureNixCacheInfo(s3);
 
-  if (pathsToUpload.length > 0) {
+  if (missingInR2 > 0) {
     const tempDir = await mkdtemp(join(tmpdir(), "nix-cache-key-"));
     const keyFile = join(tempDir, "signing.sec");
     try {
       await writeFile(keyFile, `${signingKey.trim()}\n`, { mode: 0o600 });
       await chmod(keyFile, 0o600);
 
-      const dest = `s3://${r2Config.bucket}?endpoint=${r2Config.endpoint}&region=auto&compression=zstd&secret-key=${keyFile}`;
+      const dest = `s3://${r2Config.bucket}?endpoint=${r2Config.endpoint}&region=auto&compression=zstd&parallel-compression=true&secret-key=${keyFile}`;
       const copyEnv: Record<string, string> = {
         AWS_ACCESS_KEY_ID: r2Config.accessKeyId,
         AWS_REQUEST_CHECKSUM_CALCULATION: "when_required",
@@ -192,20 +160,16 @@ async function main(): Promise<void> {
         AWS_SECRET_ACCESS_KEY: r2Config.secretAccessKey
       };
 
-      for (let i = 0; i < pathsToUpload.length; i += COPY_CHUNK_SIZE) {
-        const chunk = pathsToUpload.slice(i, i + COPY_CHUNK_SIZE);
-        console.log(
-          `Uploading chunk ${Math.floor(i / COPY_CHUNK_SIZE) + 1}/${Math.ceil(pathsToUpload.length / COPY_CHUNK_SIZE)} (${chunk.length} paths)...`
-        );
-        await execInherit(["nix", "copy", "--no-recursive", "--to", dest, ...chunk], copyEnv);
-      }
+      console.log(
+        `Copying complete closures for ${rootPathsList.length} root store paths to R2...`
+      );
+      await execInherit(["nix", "copy", "--to", dest, ...rootPathsList], copyEnv);
     } finally {
       await rm(tempDir, { force: true, recursive: true });
     }
   }
 
   // Verify every root hash exists in R2 before publishing pins
-  const rootPathsList = [...rootPathSet];
   const rootVerification = await runConcurrent(
     rootPathsList,
     CHECK_CONCURRENCY,
@@ -242,12 +206,11 @@ async function main(): Promise<void> {
   console.log(
     JSON.stringify(
       {
+        alreadyInR2,
+        missingInR2,
         publishedPackages: packagesToPublish,
-        skippedR2,
-        skippedUpstream,
         system,
-        totalClosurePaths: closureList.length,
-        uploadedPaths: pathsToUpload.length
+        totalClosurePaths: closureList.length
       },
       null,
       2
