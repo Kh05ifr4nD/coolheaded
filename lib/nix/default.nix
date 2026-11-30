@@ -37,6 +37,7 @@ let
       base
       callPackage
       callPackages
+      fetchurl
       lib
       pyprojectBuildSystems
       pyprojectNix

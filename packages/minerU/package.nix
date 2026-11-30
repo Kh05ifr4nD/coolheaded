@@ -2,7 +2,6 @@
   lib,
   packageLib,
   cacert,
-  fetchurl,
   ffmpeg,
   libheif,
   python3,
@@ -20,6 +19,7 @@ else
   let
     pname = "mineru";
     linuxAccelerated = withTorch || withFull;
+    sitePackages = python3.sitePackages;
 
     pyproject =
       pin:
@@ -27,6 +27,10 @@ else
         dependencies = [
           "mineru[torch,full]==${pin.version}"
           "mineru-vl-utils[mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'"
+        ];
+        constraintDependencies = [
+          # Upstream mineru enforces vllm>=0.29.0 with transformers>=5.23.0 at runtime
+          # (ensure_vllm_transformers_compatibility) without declaring it in requires_dist.
           "vllm>=0.29.0; sys_platform == 'linux'"
         ];
         extraBuildDependencies = {
@@ -47,12 +51,13 @@ else
       import nvidia.cudnn
 
       cudnnLibs = [
-          path / "lib" / "libcudnn.so.9"
+          libPath
           for path in map(Path, nvidia.cudnn.__path__)
-          if (path / "lib" / "libcudnn.so.9").is_file()
+          for libPath in sorted((path / "lib").glob("libcudnn.so.*"))
+          if libPath.is_file()
       ]
       if not cudnnLibs:
-          raise SystemExit("missing libcudnn.so.9")
+          raise SystemExit("missing libcudnn.so.*")
       if ctypes.CDLL(str(cudnnLibs[0])).cudnnGetVersion() <= 0:
           raise SystemExit("cudnnGetVersion failed")
     '';
@@ -67,11 +72,12 @@ else
           forbid("vllm")
           importlib.import_module("mlx.core")
           metalWheel = importlib.metadata.distribution("mlx-metal").read_text("WHEEL")
+          expectedTag = "-macosx_${toString packageLib.darwinTargetMajorVersion}_0_arm64"
           if metalWheel is None or not any(
-              line.startswith("Tag: ") and line.endswith("-macosx_26_0_arm64")
+              line.startswith("Tag: ") and line.endswith(expectedTag)
               for line in metalWheel.splitlines()
           ):
-              raise SystemExit("mlx-metal must use the macOS 26 arm64 wheel")
+              raise SystemExit(f"mlx-metal must use a {expectedTag} wheel")
         ''
       else if withFull then
         ''
@@ -100,58 +106,6 @@ else
           forbid("vllm")
         '';
 
-    sitePackages = python3.sitePackages;
-
-    cudaComponent =
-      name:
-      let
-        versioned = builtins.match "(.*)-cu[0-9]+" name;
-      in
-      if versioned == null then name else builtins.head versioned;
-
-    isNativeWheel =
-      package:
-      let
-        src = package.src or null;
-      in
-      lib.isDerivation package
-      && lib.isAttrs src
-      && lib.hasSuffix ".whl" src.name
-      && !lib.hasSuffix "-none-any.whl" src.name;
-
-    linkNativeWheels =
-      final: prev:
-      lib.mapAttrs (
-        name: package:
-        if isNativeWheel package then
-          package.overrideAttrs (
-            oldAttrs:
-            let
-              providers = lib.filter (dependency: dependency.pname != package.pname && isNativeWheel dependency) (
-                final.resolveVirtualEnv { ${name} = [ ]; }
-              );
-            in
-            {
-              buildInputs = (oldAttrs.buildInputs or [ ]) ++ providers;
-              preFixup =
-                (oldAttrs.preFixup or "")
-                + lib.concatMapStrings (provider: ''
-                  addAutoPatchelfSearchPath ${provider}/${sitePackages}
-                '') providers;
-              autoPatchelfFlags = (oldAttrs.autoPatchelfFlags or [ ]) ++ [ "--preserve-origin" ];
-              appendRunpaths = (oldAttrs.appendRunpaths or [ ]) ++ [
-                "$ORIGIN"
-                "/run/opengl-driver/lib"
-              ];
-              autoPatchelfIgnoreMissingDeps = (oldAttrs.autoPatchelfIgnoreMissingDeps or [ ]) ++ [
-                "libcuda.so.1"
-              ];
-            }
-          )
-        else
-          package
-      ) prev;
-
     nativeOverrides =
       final: prev:
       let
@@ -162,90 +116,46 @@ else
             };
           };
         };
-
-        overrideCudaComponent =
-          component: overrideAttrs:
-          lib.genAttrs (lib.filter (name: cudaComponent name == component) (lib.attrNames prev)) (
-            name: prev.${name}.overrideAttrs overrideAttrs
-          );
       in
-      {
-        mineru-llama-cpp = prev.mineru-llama-cpp.overrideAttrs (oldAttrs: {
-          buildInputs = (oldAttrs.buildInputs or [ ]) ++ [ vulkan-loader ];
-        });
-        modelscope-hub = prev.modelscope-hub.overrideAttrs (oldAttrs: {
-          postInstall = (oldAttrs.postInstall or "") + ''
-            rm -f "$out/bin/modelscope" "$out/bin/ms"
-          '';
-        });
-      }
-      // lib.optionalAttrs packageLib.stdenv.hostPlatform.isDarwin (
-        let
-          lockPackages = (builtins.fromTOML (builtins.readFile ./uv.lock)).package;
-          darwinWheel =
-            name: version: matcher: description:
-            let
-              lockedPackage = lib.findFirst (
-                package: package.name == name && package.version == version
-              ) (throw "${name} is missing from uv.lock") lockPackages;
-              wheel =
-                lib.findFirst matcher (throw "${name} has no ${description} wheel in uv.lock")
-                  lockedPackage.wheels;
-            in
-            fetchurl { inherit (wheel) url hash; };
-        in
+      packageLib.overrideIfPresent prev (
         {
-          mlx-metal = prev.mlx-metal.overrideAttrs (oldAttrs: {
-            src = darwinWheel "mlx-metal" oldAttrs.version (
-              wheel: lib.hasSuffix "-macosx_26_0_arm64.whl" wheel.url
-            ) "macOS 26 arm64";
-          });
-          mlx = prev.mlx.overrideAttrs (oldAttrs: {
+          mineru-llama-cpp = oldAttrs: { buildInputs = (oldAttrs.buildInputs or [ ]) ++ [ vulkan-loader ]; };
+          modelscope-hub = oldAttrs: {
+            postInstall = (oldAttrs.postInstall or "") + ''
+              rm -f "$out/bin/modelscope" "$out/bin/ms"
+            '';
+          };
+        }
+        // lib.optionalAttrs packageLib.stdenv.hostPlatform.isDarwin {
+          mlx = oldAttrs: {
             preFixup = (oldAttrs.preFixup or "") + ''
               for library in "$out/${sitePackages}"/mlx/*.so; do
                 install_name_tool -add_rpath "${final.mlx-metal}/${sitePackages}/mlx/lib" "$library"
               done
             '';
-          });
-          opencv-python = prev.opencv-python.overrideAttrs (
-            oldAttrs:
-            lib.optionalAttrs (oldAttrs.passthru.format != "wheel") {
-              src = darwinWheel "opencv-python" oldAttrs.version (
-                wheel: lib.hasInfix "-macosx_" wheel.url && lib.hasSuffix "_arm64.whl" wheel.url
-              ) "macOS arm64";
-              dontStrip = true;
-              nativeBuildInputs = [ final.pyprojectWheelHook ];
-              passthru = oldAttrs.passthru // {
-                format = "wheel";
-              };
-            }
-          );
+          };
         }
-      )
-      // lib.optionalAttrs withFull {
-        flashinfer-python = prev.flashinfer-python.overrideAttrs (oldAttrs: {
-          postInstall = (oldAttrs.postInstall or "") + ''
-            rm -f "$out/${sitePackages}/build_backend.py"
-          '';
-        });
-        opencv-python-headless = prev.opencv-python-headless.overrideAttrs (oldAttrs: {
-          postFixup = (oldAttrs.postFixup or "") + ''
-            rm -rf "$out/${sitePackages}/cv2"
-          '';
-        });
-        torch-c-dlpack-ext = prev.torch-c-dlpack-ext.overrideAttrs (oldAttrs: {
-          postInstall = (oldAttrs.postInstall or "") + ''
-            rm -f "$out/${sitePackages}/build_backend.py"
-          '';
-        });
-      }
-      // lib.optionalAttrs linuxAccelerated (
-        {
-          numba = prev.numba.overrideAttrs (oldAttrs: {
-            buildInputs = (oldAttrs.buildInputs or [ ]) ++ [ tbb ];
-          });
-          torchaudio = prev.torchaudio.overrideAttrs dependsOnTorch;
-          torchcodec = prev.torchcodec.overrideAttrs (
+        // lib.optionalAttrs withFull {
+          flashinfer-python = oldAttrs: {
+            postInstall = (oldAttrs.postInstall or "") + ''
+              rm -f "$out/${sitePackages}/build_backend.py"
+            '';
+          };
+          opencv-python-headless = oldAttrs: {
+            postFixup = (oldAttrs.postFixup or "") + ''
+              rm -rf "$out/${sitePackages}/cv2"
+            '';
+          };
+          torch-c-dlpack-ext = oldAttrs: {
+            postInstall = (oldAttrs.postInstall or "") + ''
+              rm -f "$out/${sitePackages}/build_backend.py"
+            '';
+          };
+        }
+        // lib.optionalAttrs linuxAccelerated {
+          numba = oldAttrs: { buildInputs = (oldAttrs.buildInputs or [ ]) ++ [ tbb ]; };
+          torchaudio = dependsOnTorch;
+          torchcodec =
             oldAttrs:
             dependsOnTorch oldAttrs
             // {
@@ -257,13 +167,14 @@ else
                 "libav*"
                 "libsw*"
               ];
-            }
-          );
+            };
         }
-        // overrideCudaComponent "nvidia-cufile" (oldAttrs: {
+      )
+      // lib.optionalAttrs linuxAccelerated (
+        packageLib.overrideCudaComponent prev "nvidia-cufile" (oldAttrs: {
           buildInputs = (oldAttrs.buildInputs or [ ]) ++ [ rdma-core ];
         })
-        // overrideCudaComponent "nvidia-nvshmem" (oldAttrs: {
+        // packageLib.overrideCudaComponent prev "nvidia-nvshmem" (oldAttrs: {
           autoPatchelfIgnoreMissingDeps = (oldAttrs.autoPatchelfIgnoreMissingDeps or [ ]) ++ [
             "libfabric.so.1"
             "libmlx5.so.1"
@@ -277,7 +188,7 @@ else
       );
 
     packageOverrides = lib.composeManyExtensions (
-      lib.optional linuxAccelerated linkNativeWheels ++ [ nativeOverrides ]
+      lib.optional linuxAccelerated (packageLib.mkLinuxNativeWheelOverlay python3) ++ [ nativeOverrides ]
     );
   in
   packageLib.mkUvApplication {

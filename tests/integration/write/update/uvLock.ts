@@ -11,25 +11,52 @@ import { FakeCommandRunner } from "coolheadedTestSupport/commandRunner.ts";
 import { SYSTEM_TARGETS } from "coolheaded/system/target.ts";
 import { UpdateError } from "coolheaded/core/updateScript.ts";
 import { httpJsonError } from "coolheaded/core/fetchHttpClient.ts";
-import { updateVersionedNixpkgsPythonUvLock } from "coolheaded/update/uvLock.ts";
+import { updateFlakeUvLock } from "coolheaded/update/uvLock.ts";
 
+const PACKAGE_NAME = "exampleTool";
 const VERSION = "1.2.3";
 const COMMAND_FAILURE = 23;
 const COMMAND_OK = { code: 0, stderr: "", stdout: "" };
 const HTTP_OK = 200;
-const NON_TEXT_BYTE = 255;
 const REQUEST_TIMEOUT_MS = 30_000;
 const SECOND_NON_TEXT_BYTE = 254;
 const UV_LOCK = "version = 1\n";
-const PIN_SENTINEL = new Uint8Array([0, NON_TEXT_BYTE, 1]);
 const LOCK_SENTINEL = new Uint8Array([2, SECOND_NON_TEXT_BYTE, 3]);
-const ENVIRONMENTS = SYSTEM_TARGETS.map(({ pythonEnvironmentMarker }) =>
-  JSON.stringify(pythonEnvironmentMarker)
-).join(", ");
+const ENVIRONMENTS = SYSTEM_TARGETS.map(({ pythonEnvironmentMarker }) => pythonEnvironmentMarker);
+const ENVIRONMENTS_TOML = ENVIRONMENTS.map((marker) => JSON.stringify(marker)).join(", ");
+const SPEC_JSON = JSON.stringify({
+  project: {
+    dependencies: [`tool==${VERSION}`],
+    name: "coolheaded-lock-input",
+    "optional-dependencies": { dev: ["pytest"], docs: ["mkdocs"] },
+    "requires-python": ">=3.14,<3.15",
+    version: "0"
+  },
+  tool: {
+    uv: {
+      "constraint-dependencies": ["dep>=1.0.0; sys_platform == 'linux'"],
+      environments: ENVIRONMENTS,
+      "extra-build-dependencies": { tool: ["setuptools"] }
+    }
+  }
+});
+const MINIMAL_SPEC_JSON = JSON.stringify({
+  project: {
+    dependencies: [`tool==${VERSION}`],
+    name: "coolheaded-lock-input",
+    "requires-python": ">=3.14,<3.15",
+    version: "0"
+  },
+  tool: {
+    uv: {
+      environments: ENVIRONMENTS
+    }
+  }
+});
 const PYPROJECT = `[project]
 name = "coolheaded-lock-input"
 version = "0"
-requires-python = ">=3.13"
+requires-python = ">=3.14,<3.15"
 dependencies = ["tool==1.2.3"]
 
 [project.optional-dependencies]
@@ -37,100 +64,141 @@ dev = ["pytest"]
 docs = ["mkdocs"]
 
 [tool.uv]
-environments = [${ENVIRONMENTS}]
+environments = [${ENVIRONMENTS_TOML}]
+constraint-dependencies = ["dep>=1.0.0; sys_platform == 'linux'"]
 
 [tool.uv.extra-build-dependencies]
 tool = ["setuptools"]
 `;
+const MINIMAL_PYPROJECT = `[project]
+name = "coolheaded-lock-input"
+version = "0"
+requires-python = ">=3.14,<3.15"
+dependencies = ["tool==1.2.3"]
 
-function dependencies(
+[tool.uv]
+environments = [${ENVIRONMENTS_TOML}]
+`;
+
+function options(
   directory: string,
   runner: Readonly<CommandRunner>,
   latestVersion: () => Effect.Effect<string, Error> = (): Effect.Effect<string, Error> =>
     Effect.succeed(VERSION)
-): Parameters<typeof updateVersionedNixpkgsPythonUvLock>[0] {
+): Parameters<typeof updateFlakeUvLock>[0] {
   return {
     args: [],
     latestVersion,
+    packageName: PACKAGE_NAME,
     pinFilePath: `${directory}/pin.json`,
-    project: (version: string, pythonMinorVersion: string) => ({
-      dependencies: [`tool==${version}`],
-      extraBuildDependencies: { tool: ["setuptools"] },
-      optionalDependencies: { dev: ["pytest"], docs: ["mkdocs"] },
-      pythonMinorVersion
-    }),
-    pythonPackage: "python313",
     repositoryRootPath: directory,
     runner,
     uvLockFilePath: `${directory}/uv.lock`
   };
 }
 
-async function prepareUvLock(request: CommandRequest): Promise<void> {
-  const workspacePath = request.command.at(8);
-  if (workspacePath === undefined) {
-    throw new TypeError("uv request requires workspace");
-  }
-  assertEquals(await Deno.readTextFile(`${workspacePath}/pyproject.toml`), PYPROJECT);
-  await Deno.writeTextFile(`${workspacePath}/uv.lock`, UV_LOCK);
+function evalSpecRequest(directory: string): CommandRequest {
+  return {
+    command: [
+      "nix",
+      "eval",
+      "--json",
+      `.#${PACKAGE_NAME}.uvLockSpec`,
+      "--apply",
+      `spec: spec "${VERSION}"`
+    ],
+    cwd: directory
+  };
 }
 
-Deno.test("UV lock update writes exact generated project, lock, and pin", async (): Promise<void> => {
+function assertUvLockRequest(directory: string): (request: Readonly<CommandRequest>) => void {
+  return (request: Readonly<CommandRequest>): void => {
+    const workspacePath = request.command.at(8);
+    if (workspacePath === undefined) {
+      throw new TypeError("uv request requires workspace");
+    }
+    assertEquals(request, {
+      command: [
+        "nix",
+        "run",
+        "--inputs-from",
+        directory,
+        "nixpkgs#uv",
+        "--",
+        "lock",
+        "--project",
+        workspacePath,
+        "--no-progress"
+      ],
+      cwd: directory
+    });
+  };
+}
+
+function assertCatLockRequest(request: Readonly<CommandRequest>): void {
+  const [, uvLockFilePath] = request.command;
+  if (uvLockFilePath === undefined) {
+    throw new TypeError("cat request requires lock path");
+  }
+  assertEquals(request, { command: ["cat", uvLockFilePath] });
+  assertEquals(uvLockFilePath.endsWith("/uv.lock"), true);
+}
+
+function prepareUvLockWith(
+  expectedPyproject: string
+): (request: Readonly<CommandRequest>) => Promise<void> {
+  return async (request: Readonly<CommandRequest>): Promise<void> => {
+    const workspacePath = request.command.at(8);
+    if (workspacePath === undefined) {
+      throw new TypeError("uv request requires workspace");
+    }
+    assertEquals(await Deno.readTextFile(`${workspacePath}/pyproject.toml`), expectedPyproject);
+    await Deno.writeTextFile(`${workspacePath}/uv.lock`, UV_LOCK);
+  };
+}
+
+async function assertMalformedSpecRejected(malformed: string): Promise<void> {
+  const directory = await Deno.makeTempDir();
+  await Deno.writeTextFile(`${directory}/pin.json`, '{ "version": "1.0.0" }\n');
+  await Deno.writeFile(`${directory}/uv.lock`, LOCK_SENTINEL);
+  const runner = new FakeCommandRunner([
+    {
+      request: evalSpecRequest(directory),
+      result: { ...COMMAND_OK, stdout: malformed }
+    }
+  ]);
+  try {
+    const updateEffect = updateFlakeUvLock(options(directory, runner));
+    const failureEffect = Effect.flip(updateEffect);
+    const error = await Effect.runPromise(failureEffect);
+    assertInstanceOf(error, UpdateError);
+    assertEquals(await Deno.readFile(`${directory}/uv.lock`), LOCK_SENTINEL);
+    runner.assertExhausted();
+  } finally {
+    await Deno.remove(directory, { recursive: true });
+  }
+}
+
+Deno.test("Flake UV lock update writes exact generated project, lock, and pin", async (): Promise<void> => {
   const directory = await Deno.makeTempDir();
   await Deno.writeTextFile(`${directory}/pin.json`, '{ "version": "1.0.0" }\n');
   const runner = new FakeCommandRunner([
     {
-      request: {
-        command: [
-          "nix",
-          "eval",
-          "--inputs-from",
-          directory,
-          "--raw",
-          "nixpkgs#python313.pythonVersion"
-        ]
-      },
-      result: { ...COMMAND_OK, stdout: "3.13\n" }
+      request: evalSpecRequest(directory),
+      result: { ...COMMAND_OK, stdout: `${SPEC_JSON}\n` }
     },
     {
-      assertRequest(request): void {
-        const workspacePath = request.command.at(8);
-        if (workspacePath === undefined) {
-          throw new TypeError("uv request requires workspace");
-        }
-        assertEquals(request, {
-          command: [
-            "nix",
-            "run",
-            "--inputs-from",
-            directory,
-            "nixpkgs#uv",
-            "--",
-            "lock",
-            "--project",
-            workspacePath,
-            "--no-progress"
-          ],
-          cwd: directory
-        });
-      },
-      effect: prepareUvLock,
+      assertRequest: assertUvLockRequest(directory),
+      effect: prepareUvLockWith(PYPROJECT),
       result: COMMAND_OK
     },
     {
-      assertRequest(request): void {
-        const [, uvLockFilePath] = request.command;
-        if (uvLockFilePath === undefined) {
-          throw new TypeError("cat request requires lock path");
-        }
-        assertEquals(request, { command: ["cat", uvLockFilePath] });
-        assertEquals(uvLockFilePath.endsWith("/uv.lock"), true);
-      },
+      assertRequest: assertCatLockRequest,
       result: { ...COMMAND_OK, stdout: UV_LOCK }
     }
   ]);
   try {
-    await Effect.runPromise(updateVersionedNixpkgsPythonUvLock(dependencies(directory, runner)));
+    await Effect.runPromise(updateFlakeUvLock(options(directory, runner)));
     assertEquals(
       await Deno.readTextFile(`${directory}/pin.json`),
       `{\n  "version": "${VERSION}"\n}\n`
@@ -147,32 +215,50 @@ Deno.test("UV lock update writes exact generated project, lock, and pin", async 
   }
 });
 
-Deno.test("UV lock update preserves targets after Python query failure", async (): Promise<void> => {
+Deno.test("Flake UV lock update omits absent optional sections", async (): Promise<void> => {
   const directory = await Deno.makeTempDir();
-  await Deno.writeFile(`${directory}/pin.json`, PIN_SENTINEL);
-  await Deno.writeFile(`${directory}/uv.lock`, LOCK_SENTINEL);
-  const failureResult = { code: COMMAND_FAILURE, stderr: "python query failed", stdout: "" };
+  await Deno.writeTextFile(`${directory}/pin.json`, '{ "version": "1.0.0" }\n');
   const runner = new FakeCommandRunner([
     {
-      request: {
-        command: [
-          "nix",
-          "eval",
-          "--inputs-from",
-          directory,
-          "--raw",
-          "nixpkgs#python313.pythonVersion"
-        ]
-      },
+      request: evalSpecRequest(directory),
+      result: { ...COMMAND_OK, stdout: `${MINIMAL_SPEC_JSON}\n` }
+    },
+    {
+      assertRequest: assertUvLockRequest(directory),
+      effect: prepareUvLockWith(MINIMAL_PYPROJECT),
+      result: COMMAND_OK
+    },
+    {
+      assertRequest: assertCatLockRequest,
+      result: { ...COMMAND_OK, stdout: UV_LOCK }
+    }
+  ]);
+  try {
+    await Effect.runPromise(updateFlakeUvLock(options(directory, runner)));
+    assertEquals(await Deno.readTextFile(`${directory}/uv.lock`), UV_LOCK);
+    runner.assertExhausted();
+  } finally {
+    await Deno.remove(directory, { recursive: true });
+  }
+});
+
+Deno.test("Flake UV lock update preserves targets after spec evaluation failure", async (): Promise<void> => {
+  const directory = await Deno.makeTempDir();
+  await Deno.writeTextFile(`${directory}/pin.json`, '{ "version": "1.0.0" }\n');
+  await Deno.writeFile(`${directory}/uv.lock`, LOCK_SENTINEL);
+  const failureResult = { code: COMMAND_FAILURE, stderr: "spec eval failed", stdout: "" };
+  const runner = new FakeCommandRunner([
+    {
+      request: evalSpecRequest(directory),
       result: failureResult
     }
   ]);
   try {
-    const update = updateVersionedNixpkgsPythonUvLock(dependencies(directory, runner));
+    const update = updateFlakeUvLock(options(directory, runner));
     const error = await Effect.runPromise(Effect.flip(update));
     assertInstanceOf(error, UpdateError);
-    assertEquals(error.message, "Failed to run nix: exit 23: python query failed");
-    assertEquals(await Deno.readFile(`${directory}/pin.json`), PIN_SENTINEL);
+    assertEquals(error.message, "Failed to run nix: exit 23: spec eval failed");
+    assertEquals(await Deno.readTextFile(`${directory}/pin.json`), '{ "version": "1.0.0" }\n');
     assertEquals(await Deno.readFile(`${directory}/uv.lock`), LOCK_SENTINEL);
     assertStrictEquals(runner.observations()[0]?.result, failureResult);
     runner.assertExhausted();
@@ -181,7 +267,26 @@ Deno.test("UV lock update preserves targets after Python query failure", async (
   }
 });
 
-Deno.test("UV lock update preserves latest JSON error identity and targets", async (): Promise<void> => {
+Deno.test("Flake UV lock update rejects malformed spec payloads", async (): Promise<void> => {
+  const cases = [
+    "not-json",
+    "{}",
+    JSON.stringify({ project: {}, tool: { uv: {} } }),
+    JSON.stringify({
+      project: { dependencies: [], name: "x", "requires-python": ">=3.14,<3.15", version: "0" },
+      tool: { uv: {} }
+    }),
+    JSON.stringify({
+      project: { dependencies: [], name: "x", "requires-python": ">=3.14,<3.15", version: "0" },
+      tool: { uv: "bad" }
+    })
+  ];
+  await Promise.all(
+    cases.map((malformed: string): Promise<void> => assertMalformedSpecRejected(malformed))
+  );
+});
+
+Deno.test("Flake UV lock update preserves latest JSON error identity and targets", async (): Promise<void> => {
   const directory = await Deno.makeTempDir();
   const pinSentinel = new globalThis.TextEncoder().encode('{ "version": "1.0.0" }\n');
   await Deno.writeFile(`${directory}/pin.json`, pinSentinel);
@@ -200,24 +305,10 @@ Deno.test("UV lock update preserves latest JSON error identity and targets", asy
     url: request.url
   };
   const error = httpJsonError(request, response, new Error("latest JSON sentinel"));
-  const runner = new FakeCommandRunner([
-    {
-      request: {
-        command: [
-          "nix",
-          "eval",
-          "--inputs-from",
-          directory,
-          "--raw",
-          "nixpkgs#python313.pythonVersion"
-        ]
-      },
-      result: { ...COMMAND_OK, stdout: "3.13\n" }
-    }
-  ]);
+  const runner = new FakeCommandRunner([]);
   try {
-    const updateEffect = updateVersionedNixpkgsPythonUvLock(
-      dependencies(directory, runner, (): Effect.Effect<string, Error> => Effect.fail(error))
+    const updateEffect = updateFlakeUvLock(
+      options(directory, runner, (): Effect.Effect<string, Error> => Effect.fail(error))
     );
     const failureEffect = Effect.flip(updateEffect);
     const failure = await Effect.runPromise(failureEffect);

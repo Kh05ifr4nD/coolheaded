@@ -41,6 +41,18 @@ let
 
   pythonEnvironmentMarkers = map (target: target.pythonEnvironmentMarker) systemTargetsConfig;
 
+  darwinTargetMajorVersion =
+    let
+      darwinTarget = lib.findFirst (
+        target: lib.hasSuffix "-darwin" target.system
+      ) (throw "Missing Darwin target in targets.json") systemTargetsConfig;
+      match = builtins.match "macos-([0-9]+)" darwinTarget.runner;
+    in
+    if match == null then
+      throw "Invalid Darwin runner version in targets.json: ${darwinTarget.runner}"
+    else
+      lib.toInt (builtins.elemAt match 0);
+
   releaseTarget =
     pname: targets: targets.${system} or (throw "Unsupported system for ${pname}: ${system}");
 
@@ -233,6 +245,7 @@ in
 {
   inherit
     canExecute
+    darwinTargetMajorVersion
     defaultPinPath
     isLinux
     mkBinaryPackage
