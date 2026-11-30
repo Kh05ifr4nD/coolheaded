@@ -27,6 +27,7 @@ else
         dependencies = [
           "mineru[torch,full]==${pin.version}"
           "mineru-vl-utils[mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'"
+          "vllm>=0.29.0; sys_platform == 'linux'"
         ];
         extraBuildDependencies = {
           jieba = [ "setuptools" ];
@@ -39,6 +40,22 @@ else
     extraVenvDependencies = lib.optionalAttrs packageLib.stdenv.hostPlatform.isDarwin {
       mineru-vl-utils = [ "mlx" ];
     };
+
+    cudnnCheck = ''
+      import ctypes
+      from pathlib import Path
+      import nvidia.cudnn
+
+      cudnnLibs = [
+          path / "lib" / "libcudnn.so.9"
+          for path in map(Path, nvidia.cudnn.__path__)
+          if (path / "lib" / "libcudnn.so.9").is_file()
+      ]
+      if not cudnnLibs:
+          raise SystemExit("missing libcudnn.so.9")
+      if ctypes.CDLL(str(cudnnLibs[0])).cudnnGetVersion() <= 0:
+          raise SystemExit("cudnnGetVersion failed")
+    '';
 
     distributionCheck =
       if packageLib.stdenv.hostPlatform.isDarwin then
@@ -63,6 +80,10 @@ else
           require("transformers")
           require("vllm")
           importlib.import_module("torch")
+          from mineru.model.vlm.engine_utils import ensure_vllm_transformers_compatibility
+
+          ensure_vllm_transformers_compatibility()
+          ${cudnnCheck}
         ''
       else if withTorch then
         ''
@@ -71,6 +92,7 @@ else
           require("transformers")
           forbid("vllm")
           importlib.import_module("torch")
+          ${cudnnCheck}
         ''
       else
         ''
@@ -116,6 +138,11 @@ else
                 + lib.concatMapStrings (provider: ''
                   addAutoPatchelfSearchPath ${provider}/${sitePackages}
                 '') providers;
+              autoPatchelfFlags = (oldAttrs.autoPatchelfFlags or [ ]) ++ [ "--preserve-origin" ];
+              appendRunpaths = (oldAttrs.appendRunpaths or [ ]) ++ [
+                "$ORIGIN"
+                "/run/opengl-driver/lib"
+              ];
               autoPatchelfIgnoreMissingDeps = (oldAttrs.autoPatchelfIgnoreMissingDeps or [ ]) ++ [
                 "libcuda.so.1"
               ];
@@ -152,28 +179,49 @@ else
           '';
         });
       }
-      // lib.optionalAttrs packageLib.stdenv.hostPlatform.isDarwin {
-        mlx-metal = prev.mlx-metal.overrideAttrs (oldAttrs: {
-          src =
+      // lib.optionalAttrs packageLib.stdenv.hostPlatform.isDarwin (
+        let
+          lockPackages = (builtins.fromTOML (builtins.readFile ./uv.lock)).package;
+          darwinWheel =
+            name: version: matcher: description:
             let
-              lockedPackage =
-                lib.findFirst (package: package.name == "mlx-metal" && package.version == oldAttrs.version)
-                  (throw "mlx-metal is missing from uv.lock")
-                  (builtins.fromTOML (builtins.readFile ./uv.lock)).package;
-              wheel = lib.findFirst (
-                wheel: lib.hasSuffix "-macosx_26_0_arm64.whl" wheel.url
-              ) (throw "mlx-metal has no macOS 26 arm64 wheel in uv.lock") lockedPackage.wheels;
+              lockedPackage = lib.findFirst (
+                package: package.name == name && package.version == version
+              ) (throw "${name} is missing from uv.lock") lockPackages;
+              wheel =
+                lib.findFirst matcher (throw "${name} has no ${description} wheel in uv.lock")
+                  lockedPackage.wheels;
             in
             fetchurl { inherit (wheel) url hash; };
-        });
-        mlx = prev.mlx.overrideAttrs (oldAttrs: {
-          preFixup = (oldAttrs.preFixup or "") + ''
-            for library in "$out/${sitePackages}"/mlx/*.so; do
-              install_name_tool -add_rpath "${final.mlx-metal}/${sitePackages}/mlx/lib" "$library"
-            done
-          '';
-        });
-      }
+        in
+        {
+          mlx-metal = prev.mlx-metal.overrideAttrs (oldAttrs: {
+            src = darwinWheel "mlx-metal" oldAttrs.version (
+              wheel: lib.hasSuffix "-macosx_26_0_arm64.whl" wheel.url
+            ) "macOS 26 arm64";
+          });
+          mlx = prev.mlx.overrideAttrs (oldAttrs: {
+            preFixup = (oldAttrs.preFixup or "") + ''
+              for library in "$out/${sitePackages}"/mlx/*.so; do
+                install_name_tool -add_rpath "${final.mlx-metal}/${sitePackages}/mlx/lib" "$library"
+              done
+            '';
+          });
+          opencv-python = prev.opencv-python.overrideAttrs (
+            oldAttrs:
+            lib.optionalAttrs (oldAttrs.passthru.format != "wheel") {
+              src = darwinWheel "opencv-python" oldAttrs.version (
+                wheel: lib.hasInfix "-macosx_" wheel.url && lib.hasSuffix "_arm64.whl" wheel.url
+              ) "macOS arm64";
+              dontStrip = true;
+              nativeBuildInputs = [ final.pyprojectWheelHook ];
+              passthru = oldAttrs.passthru // {
+                format = "wheel";
+              };
+            }
+          );
+        }
+      )
       // lib.optionalAttrs withFull {
         flashinfer-python = prev.flashinfer-python.overrideAttrs (oldAttrs: {
           postInstall = (oldAttrs.postInstall or "") + ''
