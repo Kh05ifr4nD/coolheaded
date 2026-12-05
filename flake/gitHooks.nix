@@ -105,7 +105,7 @@ in
     shellcheck = {
       enable = true;
       package = pkgs.shellcheck;
-      files = "^lib/package\\.sh$";
+      files = "^(lib/package|packages/furyBrowser/script/checkMacos)\\.sh$";
     };
 
     treefmt = {
