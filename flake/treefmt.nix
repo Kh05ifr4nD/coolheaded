@@ -25,7 +25,10 @@ in
     };
     shfmt = {
       enable = true;
-      includes = [ "lib/package.sh" ];
+      includes = [
+        "lib/package.sh"
+        "packages/furyBrowser/script/checkMacos.sh"
+      ];
       package = pkgs.shfmt;
     };
   };

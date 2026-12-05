@@ -70,6 +70,24 @@ jobs:
       - uses: cachix/install-nix-action@b97f05dcb019ddea06450a50ef6203d2fdc19fee # v31
       - run: nix develop -c pre-commit run --all-files
       - run: nix flake check --no-build
+      - name: Build and launch Fury on macOS
+        if: matrix.system == 'aarch64-darwin'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          evidence="$RUNNER_TEMP/fury-macos-evidence"
+          mkdir -p "$evidence"
+          if ! nix build .#furyBrowser --no-link --print-out-paths --print-build-logs > "$evidence/output-path.txt" 2> "$evidence/build.log"; then
+            cat "$evidence/build.log"
+            exit 1
+          fi
+          bash packages/furyBrowser/script/checkMacos.sh "$(cat "$evidence/output-path.txt")" "$evidence"
+      - name: Upload Fury macOS evidence
+        if: always() && matrix.system == 'aarch64-darwin'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fury-macos-evidence
+          path: ${{ runner.temp }}/fury-macos-evidence
   enforceCoveragePolicy:
     runs-on: ubuntu-24.04
     steps:
