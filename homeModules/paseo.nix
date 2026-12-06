@@ -11,11 +11,17 @@ let
   cfg = config.services.paseo;
   jsonFormat = pkgs.formats.json { };
   settingsFile = jsonFormat.generate "paseo-config.json" cfg.settings;
+  endpoint =
+    address: port:
+    "${
+      if lib.hasInfix ":" address && !lib.hasPrefix "[" address then "[${address}]" else address
+    }:${toString port}";
   reservedEnvironmentVariables = [
-    "NODE_ENV"
+    "PASEO_NODE_ENV"
     "PASEO_HOME"
     "PASEO_HOSTNAMES"
     "PASEO_LISTEN"
+    "PASEO_RELAY_ENABLED"
     "PASEO_RELAY_ENDPOINT"
     "PASEO_RELAY_PUBLIC_USE_TLS"
     "PASEO_RELAY_USE_TLS"
@@ -23,11 +29,13 @@ let
   ];
   providerPath = lib.concatStringsSep ":" (
     lib.optional (cfg.extraPackages != [ ]) (lib.makeBinPath cfg.extraPackages)
-    ++ [
+    ++ lib.optionals cfg.inheritUserEnvironment [
       "${config.home.homeDirectory}/.nix-profile/bin"
       "${config.home.homeDirectory}/.local/bin"
       "${config.home.homeDirectory}/.local/state/nix/profile/bin"
       "/etc/profiles/per-user/${config.home.username}/bin"
+    ]
+    ++ [
       "/run/current-system/sw/bin"
       "/nix/var/nix/profiles/default/bin"
     ]
@@ -42,9 +50,10 @@ let
     ]
   );
   serviceEnvironment = {
-    NODE_ENV = "production";
+    PASEO_NODE_ENV = "production";
     PASEO_HOME = cfg.dataDir;
-    PASEO_LISTEN = "${cfg.listenAddress}:${toString cfg.port}";
+    PASEO_LISTEN = endpoint cfg.listenAddress cfg.port;
+    PASEO_RELAY_ENABLED = lib.boolToString cfg.relay.enable;
     PATH = providerPath;
   }
   // lib.optionalAttrs (cfg.hostnames == true) { PASEO_HOSTNAMES = "true"; }
@@ -52,7 +61,7 @@ let
     PASEO_HOSTNAMES = lib.concatStringsSep "," cfg.hostnames;
   }
   // lib.optionalAttrs (cfg.relay.enable && cfg.relay.mode == "remote") {
-    PASEO_RELAY_ENDPOINT = "${cfg.relay.host}:${toString cfg.relay.port}";
+    PASEO_RELAY_ENDPOINT = endpoint cfg.relay.host cfg.relay.port;
     PASEO_RELAY_USE_TLS = if cfg.relay.useTls then "true" else "false";
   }
   // lib.optionalAttrs (
@@ -65,11 +74,14 @@ let
   ++ lib.optional (!cfg.relay.enable) "--no-relay";
   startScript = pkgs.writeShellApplication {
     name = "paseo-start";
-    runtimeInputs = [ pkgs.coreutils ];
     text = ''
-      install -d -m 0700 ${lib.escapeShellArg cfg.dataDir}
+      ${pkgs.coreutils}/bin/install -d -m 0700 -- ${lib.escapeShellArg cfg.dataDir}
       ${lib.optionalString (cfg.settings != { }) ''
-        install -m 0600 ${settingsFile} ${lib.escapeShellArg "${cfg.dataDir}/config.json"}
+        configFile="$(${pkgs.coreutils}/bin/mktemp ${lib.escapeShellArg "${cfg.dataDir}/.config.json.XXXXXX"})"
+        trap '${pkgs.coreutils}/bin/rm -f -- "$configFile"' EXIT
+        ${pkgs.coreutils}/bin/install -m 0600 -- ${settingsFile} "$configFile"
+        ${pkgs.coreutils}/bin/mv -fT -- "$configFile" ${lib.escapeShellArg "${cfg.dataDir}/config.json"}
+        trap - EXIT
       ''}
       exec ${lib.escapeShellArgs serverArguments}
     '';
@@ -77,36 +89,42 @@ let
   startCommand = "${startScript}/bin/paseo-start";
 in
 {
+  imports = [
+    (lib.mkRenamedOptionModule [ "services" "paseo" "allowedHosts" ] [ "services" "paseo" "hostnames" ])
+  ];
+
   options.services.paseo = {
     enable = lib.mkEnableOption "Paseo headless daemon";
 
-    package = lib.mkOption {
-      type = lib.types.package;
-      default = pkgs.paseo;
-      defaultText = lib.literalExpression "pkgs.paseo";
-      description = "Paseo package providing the CLI and headless daemon.";
-    };
+    package = lib.mkPackageOption pkgs "paseo" { };
 
     dataDir = lib.mkOption {
       type = lib.types.str;
       default = "${config.home.homeDirectory}/.paseo";
       defaultText = lib.literalExpression ''"\${config.home.homeDirectory}/.paseo"'';
-      description = "Directory for Paseo state, configuration, and logs (PASEO_HOME).";
+      description = ''
+        Absolute directory for Paseo state, configuration, and logs.
+        Sets PASEO_HOME for both the service and Home Manager shell sessions,
+        so the CLI connects to the same daemon.
+      '';
     };
 
     settings = lib.mkOption {
-      type = jsonFormat.type;
+      type = lib.types.attrsOf jsonFormat.type;
       default = { };
       description = ''
         Declarative content for {file}`$PASEO_HOME/config.json`. The daemon
-        receives a writable regular file copied from these settings before
-        every service start.
+        receives a writable regular file atomically replaced from these
+        settings before every service start.
 
         Runtime mutations made by the CLI or app are overwritten on the next
         restart. Manage the file through this option or through Paseo, not
         both. Leave this option empty to let Paseo own the file completely.
         Do not put secrets here because Nix stores option values in the
         world-readable store.
+
+        The schema is PersistedConfigSchema in Paseo's
+        packages/server/src/server/persisted-config.ts.
       '';
       example = lib.literalExpression ''
         {
@@ -133,7 +151,18 @@ in
       default = [ ];
       description = ''
         Additional provider CLIs and tools to prepend to the daemon's PATH.
-        User profile paths are included automatically.
+        These tools are included even when inheritUserEnvironment is false.
+      '';
+    };
+
+    inheritUserEnvironment = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Include the user's Nix profile and local bin directories in the
+        daemon's PATH, so agents can find user-installed provider CLIs and
+        tools. System paths and extraPackages are always included. Other
+        variables can be supplied through environment.
       '';
     };
 
@@ -145,9 +174,10 @@ in
         "paseo.internal"
       ];
       description = ''
-        Hostnames accepted by Paseo's DNS-rebinding protection. Localhost and
-        IP addresses are accepted automatically. A leading dot matches a
-        domain and its subdomains; true accepts any hostname.
+        Additional hostnames accepted by Paseo's DNS-rebinding protection,
+        combined with those in the runtime configuration. Localhost and IP
+        addresses are accepted automatically. A leading dot matches a domain
+        and its subdomains; true accepts any hostname.
       '';
     };
 
@@ -169,7 +199,9 @@ in
         default = true;
         description = ''
           Whether to enable relay-based remote access. When false, Paseo runs
-          with --no-relay and accepts only direct connections.
+          with --no-relay and accepts only direct connections. This option
+          takes precedence over daemon.relay.enabled in settings or the
+          runtime configuration file.
         '';
       };
 
@@ -180,8 +212,9 @@ in
         ];
         default = "hosted";
         description = ''
-          Relay deployment mode: hosted uses the upstream relay; remote
-          connects to a separately deployed relay.
+          Relay endpoint selection. Hosted leaves the endpoint and TLS
+          settings to Paseo's runtime configuration and upstream defaults.
+          Remote overrides them with host, port, and useTls below.
         '';
       };
 
@@ -201,15 +234,17 @@ in
       useTls = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Whether the daemon-to-relay connection uses TLS.";
+        description = "Whether the daemon-to-relay connection uses TLS in remote mode.";
       };
 
       publicUseTls = lib.mkOption {
         type = lib.types.nullOr lib.types.bool;
         default = null;
         description = ''
-          Whether the public relay endpoint uses TLS. Null inherits useTls;
-          override it for a plain internal connection behind TLS termination.
+          Whether the public relay endpoint uses TLS in remote mode. Null
+          leaves Paseo's persisted public TLS setting in effect, falling back
+          to useTls when none is saved. Set this explicitly for a plain
+          internal connection behind TLS termination.
         '';
       };
     };
@@ -219,6 +254,10 @@ in
     lib.mkMerge [
       {
         assertions = [
+          {
+            assertion = lib.hasPrefix "/" cfg.dataDir;
+            message = "`services.paseo.dataDir` must be an absolute path";
+          }
           {
             assertion = !(cfg.relay.enable && cfg.relay.mode == "remote" && cfg.relay.host == "");
             message = "`services.paseo.relay.host` is required when relay mode is remote";
@@ -230,7 +269,10 @@ in
           }
         ];
 
-        home.packages = [ cfg.package ];
+        home = {
+          packages = [ cfg.package ];
+          sessionVariables.PASEO_HOME = cfg.dataDir;
+        };
       }
 
       (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {

@@ -49,7 +49,7 @@ let
   checkNames = checkNameState.seen;
   duplicateCheckNames = lib.unique checkNameState.duplicates;
   packageVsCheckNames = lib.intersectLists (builtins.attrNames packages) checkNames;
-  builtinCheckConflicts = lib.intersectLists [ "denoDependencies" "evaluation" ] (
+  builtinCheckConflicts = lib.intersectLists [ "denoDependencies" "evaluation" "paseoHomeModule" ] (
     builtins.attrNames packages ++ checkNames
   );
   packageChecks = lib.foldl' (merged: { checks, ... }: merged // checks) { } packageCheckOutputs;
@@ -66,6 +66,7 @@ let
       pkgs
       ;
   };
+  paseoHomeModule = import ../tests/nix/paseo.nix { inherit lib pkgs; };
 in
 if incompleteLicenseMetadataNames != [ ] then
   throw "packages need explicit free and redistributable license metadata: ${lib.concatStringsSep ", " incompleteLicenseMetadataNames}"
@@ -76,4 +77,4 @@ else if packageVsCheckNames != [ ] then
 else if builtinCheckConflicts != [ ] then
   throw "built-in check name conflicts: ${lib.concatStringsSep ", " builtinCheckConflicts}"
 else
-  packages // packageChecks // { inherit denoDependencies evaluation; }
+  packages // packageChecks // { inherit denoDependencies evaluation paseoHomeModule; }
