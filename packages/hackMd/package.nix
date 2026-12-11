@@ -49,8 +49,9 @@ packageLib.mkNpmCliPackage {
     const [binary, root] = process.argv.slice(2);
     const require = createRequire(root + '/package.json');
     const config = await require('@oclif/core').Config.load(root);
+    const plugins = new Set(Array.from(config.plugins.values(), plugin => plugin.name));
     for (const name of config.pjson.oclif.plugins)
-      assert(config.plugins.some(plugin => plugin.name === name), 'missing plugin: ' + name);
+      assert(plugins.has(name), 'missing plugin: ' + name);
     for (const id of Object.keys(require('./oclif.manifest.json').commands))
       assert(config.commandIDs.includes(id), 'missing command: ' + id);
     for (const command of config.commands) assert.equal(typeof await command.load(), 'function');
