@@ -1,7 +1,7 @@
 {
-  "version": "2.24.3",
+  "version": "2.24.4",
   "platformPackageHashes": {
-    "aarch64-darwin": "sha512-dswaBbOqds323EsZzNJjqIfi3tDxMUUn6e5Np02uf1WcpO0OCpYp8yNz7G1CbbGiYvs3g4Z2D2c7JvGRAkp3Zw=="
+    "aarch64-darwin": "sha512-PVXvb8aO1kxfLCedQ4FZIVlaT1RMAMT8GkYiZhwbrQ9vA1gTyJ4v7fr3TKN9iVPBUwQPHng9ymDhUHa02g5d0g=="
   },
-  "npmVendorHash": "sha256-szgzFAOXpO0Kmhbh6+IB53qf9NwpewtMGFU/zt8+qds="
+  "npmVendorHash": "sha256-wIPEU2P2XkzI8/ByEziXo2YtRNhaNByC3Kv32dGCUAg="
 }
