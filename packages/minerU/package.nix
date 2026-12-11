@@ -28,11 +28,6 @@ else
           "mineru[torch,full]==${pin.version}"
           "mineru-vl-utils[mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'"
         ];
-        constraintDependencies = [
-          # Upstream mineru enforces vllm>=0.29.0 with transformers>=5.23.0 at runtime
-          # (ensure_vllm_transformers_compatibility) without declaring it in requires_dist.
-          "vllm>=0.29.0; sys_platform == 'linux'"
-        ];
         extraBuildDependencies = {
           jieba = [ "setuptools" ];
         };
