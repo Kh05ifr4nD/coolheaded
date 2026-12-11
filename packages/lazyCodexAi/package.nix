@@ -13,11 +13,7 @@ let
   pin = builtins.fromJSON (builtins.readFile ./pin.json);
   commentCheckerPin = builtins.fromJSON (builtins.readFile ./commentChecker.json);
 
-  platform = packageLib.releaseTarget pname {
-    aarch64-darwin = "darwin-arm64";
-    aarch64-linux = "linux-arm64";
-    x86_64-linux = "linux-x64";
-  };
+  platform = packageLib.releaseTarget pname packageLib.npmReleaseTargets;
   commentCheckerSrc = fetchurl {
     url = "https://registry.npmjs.org/@code-yeongyu/comment-checker/-/comment-checker-${commentCheckerPin.version}.tgz";
     hash = commentCheckerPin.packageHash;
@@ -76,6 +72,7 @@ packageLib.mkNpmTarballPackage {
       "${nodeExecutable}" ${./script/pruneOmoGitBash.mjs}
 
     LAZYCODEX_PACKAGE_ROOT="$packageRoot" \
+    LAZYCODEX_MANAGED_FILES="${./script/managedFiles.mjs}" \
       "${nodeExecutable}" ${./script/hardenOmoCodexRuntime.mjs}
 
     pluginRoot="$packageRoot/packages/omo-codex/plugin"

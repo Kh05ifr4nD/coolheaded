@@ -5,6 +5,7 @@
   pin,
 }:
 ''
+  export DO_NOT_TRACK=1
   export NPM_CONFIG_OFFLINE=true
   export NPM_CONFIG_REGISTRY=http://127.0.0.1:9
   helpOutput="$("$out/bin/lazycodex-ai" --help 2>&1)"
@@ -67,7 +68,6 @@
     if ! HOME="$installCheckHome" \
       CODEX_HOME="$installCheckCodexHome" \
       TMPDIR="$installCheckTmp" \
-      OMO_CODEX_DISABLE_POSTHOG=1 \
       "$out/bin/lazycodex-ai" install --no-tui > "$installOutput" 2>&1; then
       sed -n '1,160p' "$installOutput" >&2
       failCheck "lazycodex-ai install attempt $installAttempt against a read-only packaged plugin source failed"
@@ -235,6 +235,17 @@
     "$installCheckCodexHome/plugins/cache/sisyphuslabs/other/sentinel" \
     "$installCheckCodexHome/.tmp/marketplaces/sisyphuslabs/plugins/other/sentinel"
   printf 'user owned\n' > "$installCheckCodexHome/agents/user-owned.toml"
+  stalePlugin="$installCheckCodexHome/plugins/cache/sisyphuslabs/omo/old"
+  mkdir -p "$stalePlugin/components/old/agents"
+  printf 'unchanged agent\n' > "$stalePlugin/components/old/agents/legacy.toml"
+  cp "$stalePlugin/components/old/agents/legacy.toml" "$installCheckCodexHome/agents/"
+  printf '{"agents":["%s/agents/user-owned.toml","%s/agents/legacy.toml"]}\n' \
+    "$installCheckCodexHome" "$installCheckCodexHome" \
+    > "$stalePlugin/.installed-agents.json"
+  printf '\n# personal edits\n' >> "$installCheckCodexHome/agents/plan.toml"
+  rm "$installCheckCodexHome/agents/librarian.toml"
+  ln -s "$installCheckCodexHome/agents/user-owned.toml" "$installCheckCodexHome/agents/librarian.toml"
+
   uninstallOutput="$PWD/lazycodex-uninstall.log"
   npmOfflineCache="$PWD/npmOfflineCache"
   mkdir -p "$npmOfflineCache"
@@ -244,7 +255,6 @@
     NPM_CONFIG_CACHE="$npmOfflineCache" \
     NPM_CONFIG_OFFLINE=true \
     NPM_CONFIG_REGISTRY=http://127.0.0.1:9 \
-    OMO_CODEX_DISABLE_POSTHOG=1 \
     "$out/bin/lazycodex-ai" uninstall --json > "$uninstallOutput" 2>&1; then
     sed -n '1,160p' "$uninstallOutput" >&2
     failCheck "lazycodex-ai uninstall failed without npm registry access"
@@ -259,8 +269,16 @@
     || failCheck "lazycodex-ai uninstall removed another Sisyphus Labs marketplace plugin"
   test ! -e "$installCheckCodexHome/agents/explorer.toml" \
     || failCheck "lazycodex-ai uninstall left a manifest-managed agent"
+  test ! -e "$installCheckCodexHome/agents/legacy.toml" \
+    || failCheck "lazycodex-ai uninstall left a verified legacy agent"
   test -e "$installCheckCodexHome/agents/user-owned.toml" \
-    || failCheck "lazycodex-ai uninstall removed an agent absent from its manifest"
+    || failCheck "lazycodex-ai uninstall trusted a stale agent manifest"
+  grep -Fx '# personal edits' "$installCheckCodexHome/agents/plan.toml" > /dev/null \
+    || failCheck "lazycodex-ai uninstall removed a modified agent"
+  test -L "$installCheckCodexHome/agents/librarian.toml" \
+    || failCheck "lazycodex-ai uninstall removed a replacement symlink"
+  grep -F './agents/plan.toml' "$installCheckCodexHome/config.toml" > /dev/null \
+    || failCheck "lazycodex-ai uninstall unregistered a modified agent"
   grep -F '[projects."/preserved-by-uninstall"]' "$installCheckCodexHome/config.toml" > /dev/null \
     || failCheck "lazycodex-ai uninstall removed user-owned Codex config"
   grep -F '[plugins."other@sisyphuslabs"]' "$installCheckCodexHome/config.toml" > /dev/null \
@@ -271,6 +289,8 @@
   test "$(stat -c '%a' "''${configBackups[0]}")" = 600 \
     || failCheck "lazycodex-ai uninstall created a world-readable Codex config backup"
 
+  printf '\n# config_file = "./agents/explorer.toml"\n' >> "$installCheckCodexHome/config.toml"
+  printf 'personal agent\n' > "$installCheckCodexHome/agents/explorer.toml"
   cleanupOutput="$PWD/lazycodex-cleanup.log"
   HOME="$installCheckHome" \
     CODEX_HOME="$installCheckCodexHome" \
@@ -278,10 +298,12 @@
     NPM_CONFIG_CACHE="$npmOfflineCache" \
     NPM_CONFIG_OFFLINE=true \
     NPM_CONFIG_REGISTRY=http://127.0.0.1:9 \
-    OMO_CODEX_DISABLE_POSTHOG=1 \
     "$out/bin/lazycodex-ai" cleanup --json > "$cleanupOutput" 2>&1
   grep -F '"configChanged": false' "$cleanupOutput" > /dev/null \
     || failCheck "lazycodex-ai cleanup alias is not idempotent after uninstall"
+
+  grep -Fx 'personal agent' "$installCheckCodexHome/agents/explorer.toml" > /dev/null \
+    || failCheck "a comment was treated as proof of agent ownership"
 
   symlinkCodexHome="$PWD/symlinkCodexHome"
   symlinkVictim="$PWD/symlinkVictim"
@@ -291,7 +313,6 @@
   if HOME="$installCheckHome" \
     CODEX_HOME="$symlinkCodexHome" \
     TMPDIR="$installCheckTmp" \
-    OMO_CODEX_DISABLE_POSTHOG=1 \
     "$out/bin/lazycodex-ai" install --no-tui > "$PWD/symlink-install.log" 2>&1; then
     failCheck "lazycodex-ai install accepted a symlinked plugin cache path"
   fi
@@ -301,7 +322,6 @@
     CODEX_HOME="$symlinkCodexHome" \
     TMPDIR="$installCheckTmp" \
     OMO_CODEX_PROJECT="$installCheckTmp" \
-    OMO_CODEX_DISABLE_POSTHOG=1 \
     "$out/bin/lazycodex-ai" uninstall --json > "$PWD/symlink-uninstall.log" 2>&1
   test -e "$symlinkVictim/cache/sisyphuslabs/omo/sentinel" \
     || failCheck "lazycodex-ai uninstall followed an intermediate symlink outside CODEX_HOME"
@@ -315,7 +335,6 @@
   if HOME="$installCheckHome" \
     CODEX_HOME="$configSymlinkCodexHome" \
     TMPDIR="$installCheckTmp" \
-    OMO_CODEX_DISABLE_POSTHOG=1 \
     "$out/bin/lazycodex-ai" install --no-tui > "$PWD/config-symlink-install.log" 2>&1; then
     failCheck "lazycodex-ai install accepted a symlinked Codex config"
   fi
@@ -325,7 +344,6 @@
     CODEX_HOME="$configSymlinkCodexHome" \
     TMPDIR="$installCheckTmp" \
     OMO_CODEX_PROJECT="$installCheckTmp" \
-    OMO_CODEX_DISABLE_POSTHOG=1 \
     "$out/bin/lazycodex-ai" uninstall --json > "$PWD/config-symlink-uninstall.log" 2>&1; then
     failCheck "lazycodex-ai uninstall accepted a symlinked Codex config"
   fi
