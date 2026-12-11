@@ -1,6 +1,44 @@
 { config, pkgs }:
 
 let
+  # Oxlint >=1.95.0 requires tsgolint >=7.0.2008 (npm/oxlint/package.json).
+  # Retire this workaround once nixpkgs supplies a compatible backend.
+  oxlint =
+    if
+      pkgs.lib.versionAtLeast pkgs.oxlint.version "1.95.0"
+      && pkgs.lib.versionOlder pkgs.tsgolint.version "7.0.2008"
+    then
+      let
+        tsgolint = pkgs.tsgolint.overrideAttrs (
+          finalAttrs: previousAttrs: {
+            version = "7.0.2008";
+            src = pkgs.fetchFromGitHub {
+              owner = "oxc-project";
+              repo = "tsgolint";
+              tag = "v${finalAttrs.version}";
+              hash = "sha256-RdQirmCLPYpALsnrbprS4t/D/9dhsg6nUEjxkvCSmCc=";
+              fetchSubmodules = true;
+            };
+            patches = previousAttrs.patches ++ [
+              (finalAttrs.src + "/patches/0007-perf-batch-selected-file-declaration-diagnostics.patch")
+            ];
+            vendorHash = "sha256-Xt3Coh+Q2VneVz+PfnT80sN9FAlMZbvPWxYWQUuGXYo=";
+          }
+        );
+      in
+      pkgs.symlinkJoin {
+        name = "oxlint-${pkgs.oxlint.version}";
+        paths = [ pkgs.oxlint ];
+        nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+        postBuild = ''
+          wrapProgram "$out/bin/oxlint" \
+            --set OXLINT_TSGOLINT_PATH "${pkgs.lib.getExe tsgolint}"
+        '';
+        inherit (pkgs.oxlint) meta;
+      }
+    else
+      pkgs.oxlint;
+
   denoDependencies = import ./denoDependencies.nix {
     inherit pkgs;
     inherit (pkgs) lib;
@@ -92,7 +130,7 @@ in
 
     oxlint = {
       enable = true;
-      package = pkgs.oxlint;
+      package = oxlint;
       pass_filenames = false;
       settings = {
         configPath = ".oxlintrc.jsonc";
