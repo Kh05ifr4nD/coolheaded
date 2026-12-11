@@ -20,6 +20,8 @@ stdenvNoCC.mkDerivation {
   nativeBuildInputs = [ unzip ];
   sourceRoot = "HarmonyOS Sans";
 
+  passthru.updateVersionScheme = "calendar";
+
   installPhase = ''
     runHook preInstall
     find . -name '*.ttf' -exec install -Dm644 -t "$out/share/fonts/truetype" {} +

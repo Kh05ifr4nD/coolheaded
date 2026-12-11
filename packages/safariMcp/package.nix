@@ -2,49 +2,40 @@
   buildNpmPackage,
   darwin,
   fetchNpmDeps,
-  fetchurl,
   jq,
   lib,
   packageLib,
 }:
 let
   pin = packageLib.readPin ./pin.json;
-  src = fetchurl {
-    url = packageLib.npmTarballUrl {
-      packageName = "safari-mcp";
-      inherit (pin) version;
-    };
-    hash = pin.platformPackageHashes.aarch64-darwin;
-  };
-  syncPackageLock = packageLib.syncPackageJsonFromPackageLock {
-    packageLock = ./package-lock.json;
-    deleteScripts = true;
+  pname = "safari-mcp";
+  locked = packageLib.lockedNpmSource {
+    inherit
+      fetchNpmDeps
+      jq
+      pin
+      pname
+      ;
   };
 in
 buildNpmPackage {
-  pname = "safari-mcp";
-  inherit src;
+  inherit pname;
   inherit (pin) version;
+  inherit (locked) src npmDeps postPatch;
 
-  npmDeps = fetchNpmDeps {
-    name = "safari-mcp-${pin.version}-npm-deps";
-    inherit src;
-    hash = pin.npmVendorHash;
-    nativeBuildInputs = [ jq ];
-    postPatch = syncPackageLock;
-  };
   nativeBuildInputs = [
     jq
     darwin.sigtool
   ];
-  postPatch = syncPackageLock;
   dontNpmBuild = true;
   npmInstallFlags = [ "--omit=dev" ];
 
   postFixup = ''
     packageRoot="$out/lib/node_modules/safari-mcp"
-    lipo "$packageRoot/safari-helper" -thin arm64 -output "$packageRoot/safari-helper.arm64"
-    mv "$packageRoot/safari-helper.arm64" "$packageRoot/safari-helper"
+    if [ "$(lipo -archs "$packageRoot/safari-helper")" != arm64 ]; then
+      lipo "$packageRoot/safari-helper" -thin arm64 -output "$packageRoot/safari-helper.arm64"
+      mv "$packageRoot/safari-helper.arm64" "$packageRoot/safari-helper"
+    fi
     chmod +x "$packageRoot/safari-helper"
     codesign --force --sign - --identifier com.achiya-automation.safari-mcp \
       --entitlements "$packageRoot/safari-helper.entitlements" "$packageRoot/safari-helper"

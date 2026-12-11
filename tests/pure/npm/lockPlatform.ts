@@ -58,6 +58,24 @@ describe("npm lock platform pruning", (): void => {
     });
   });
 
+  it("resolves the nearest dependency for the package's own target systems", (): void => {
+    const lock = lockWith({
+      "": { dependencies: { parent: "1" }, optionalDependencies: { linux: "1" } },
+      "node_modules/child": { version: "1.0.0" },
+      "node_modules/linux": { os: ["linux"], version: "1.0.0" },
+      "node_modules/parent": { dependencies: { child: "2" }, version: "1.0.0" },
+      "node_modules/parent/node_modules/child": { version: "2.0.0" }
+    });
+    const result = supportedPackageLock(lock, ["aarch64-darwin"]);
+    assertEquals(packagePaths(result), [
+      "",
+      "node_modules/parent",
+      "node_modules/parent/node_modules/child"
+    ]);
+    assertEquals(packageEntry(result, "")?.["optionalDependencies"], {});
+    assertEquals(supportedPackageLock(result, ["aarch64-darwin"]), result);
+  });
+
   it("drops dependencies reachable only through removed entries", (): void => {
     const lock = lockWith({
       "": { dependencies: { kept: "1.0.0" } },

@@ -115,6 +115,29 @@ describe("SemVer", (): void => {
 });
 
 describe("calendar versions", (): void => {
+  it("orders Nix unstable dates alongside calendar releases", (): void => {
+    for (const version of ["0-unstable-2000-02-29", "0-unstable-2023-02-26"]) {
+      assertEquals(calendarVersionScheme.isValid(version), true);
+    }
+    for (const version of [
+      "0-unstable-1900-02-29",
+      "0-unstable-2023-02-29",
+      "0-unstable-2023-04-31",
+      "0-unstable-2023-2-26",
+      "0-unstable-2023.02.26",
+      "1-unstable-2023-02-26",
+      "0-unstable-2023-02-26-extra"
+    ]) {
+      assertEquals(calendarVersionScheme.isValid(version), false);
+    }
+    assertEquals(calendarVersionScheme.compare("0-unstable-2023-02-26", "2023.02.26"), 0);
+    assertEquals(
+      calendarVersionScheme.compare("0-unstable-2023-12-31", "0-unstable-2024-01-01"),
+      -1
+    );
+    assertEquals(calendarVersionScheme.compare("2024.01.01", "0-unstable-2023-12-31"), 1);
+  });
+
   it("validates real calendar dates and compares them chronologically", (): void => {
     for (const version of ["2000.02.29", "2024.02.29", "2026.07.04"]) {
       assertEquals(calendarVersionScheme.isValid(version), true);

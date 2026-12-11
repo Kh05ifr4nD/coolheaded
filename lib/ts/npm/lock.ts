@@ -1,6 +1,7 @@
 import { commandOutput, readTextFile, writeTextFile } from "coolheaded/core/updateScript.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { Effect } from "effect";
+import type { SupportedSystem } from "coolheaded/system/target.ts";
 import { npmScopedTarballUrl } from "coolheaded/npm/registry.ts";
 import { supportedPackageLock } from "coolheaded/npm/lockPlatform.ts";
 import { withTemporaryDirectory } from "coolheaded/core/temporaryDirectory.ts";
@@ -13,6 +14,7 @@ interface GeneratedNpmPackageLock {
 }
 
 interface NpmPackageLockUpdate {
+  readonly systems: readonly SupportedSystem[];
   readonly prepareWorkspace: (workspacePath: string) => Effect.Effect<void, Error>;
   readonly repositoryRootPath: string;
   readonly runner: CommandRunner;
@@ -68,8 +70,7 @@ function prepareNpmTarballWorkspace(options: NpmTarballWorkspace): Effect.Effect
 function generatedNpmPackageLockFromWorkspace(
   prefetchNpmDepsPath: string,
   workspacePath: string,
-  prepareWorkspace: (workspacePath: string) => Effect.Effect<void, Error>,
-  runner: CommandRunner
+  options: NpmPackageLockUpdate
 ): Effect.Effect<GeneratedNpmPackageLock, Error> {
   return Effect.gen(function* generatedNpmPackageLockFromWorkspaceSteps(): Effect.fn.Return<
     GeneratedNpmPackageLock,
@@ -77,11 +78,13 @@ function generatedNpmPackageLockFromWorkspace(
   > {
     const packageLockPath = npmPackageLockPath(workspacePath);
 
-    yield* prepareWorkspace(workspacePath);
+    yield* options.prepareWorkspace(workspacePath);
 
-    const packageLock = supportedPackageLock(yield* readTextFile(packageLockPath));
+    const packageLock = supportedPackageLock(yield* readTextFile(packageLockPath), options.systems);
     yield* writeTextFile(packageLockPath, packageLock);
-    const npmVendorHash = yield* commandOutput(runner, prefetchNpmDepsPath, [packageLockPath]);
+    const npmVendorHash = yield* commandOutput(options.runner, prefetchNpmDepsPath, [
+      packageLockPath
+    ]);
 
     return { npmVendorHash: npmVendorHash.trim(), packageLock };
   });
@@ -97,12 +100,7 @@ function generatedNpmPackageLock(
 
       return withTemporaryDirectory(
         (workspacePath: string): Effect.Effect<GeneratedNpmPackageLock, Error> =>
-          generatedNpmPackageLockFromWorkspace(
-            prefetchNpmDepsPath,
-            workspacePath,
-            options.prepareWorkspace,
-            options.runner
-          )
+          generatedNpmPackageLockFromWorkspace(prefetchNpmDepsPath, workspacePath, options)
       );
     }
   );

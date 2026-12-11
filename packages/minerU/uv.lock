@@ -12,9 +12,6 @@ supported-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
 
-[manifest]
-constraints = [{ name = "vllm", marker = "sys_platform == 'linux'", specifier = ">=0.29.0" }]
-
 [[package]]
 name = "accelerate"
 version = "1.16.0"

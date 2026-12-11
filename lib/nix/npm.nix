@@ -30,6 +30,9 @@ let
     ''
       jq --slurpfile packageLock ${packageLock} '
         ($packageLock[0].packages[""] // {}) as $root
+        | if .name != $root.name or .version != $root.version then
+            error("npm release and package-lock root disagree")
+          else . end
         | .dependencies = ($root.dependencies // {})
         | if $root.optionalDependencies then
             .optionalDependencies = $root.optionalDependencies
@@ -47,6 +50,45 @@ let
       mv package.json.tmp package.json
       cp ${packageLock} package-lock.json
     '';
+
+  lockedNpmSource =
+    {
+      fetchNpmDeps,
+      jq,
+      pin,
+      pname,
+      packageLock ? defaultPackageLock,
+      packageName ? pname,
+      tarballName ? npmTarballName packageName,
+    }:
+    let
+      packageHash =
+        pin.platformPackageHashes.${base.system}
+          or (throw "Missing ${pname} ${pin.version} package hash for ${base.system}");
+      src = fetchurl {
+        url = npmTarballUrl {
+          inherit packageName tarballName;
+          version = pin.version;
+        };
+        hash = packageHash;
+      };
+      syncPackageLock = syncPackageJsonFromPackageLock {
+        inherit packageLock;
+        deleteScripts = true;
+      };
+      npmDeps = fetchNpmDeps {
+        name = "${pname}-${pin.version}-npm-deps";
+        inherit src;
+        hash = pin.npmVendorHash;
+        nativeBuildInputs = [ jq ];
+        env.LC_ALL = "C";
+        postPatch = syncPackageLock;
+      };
+    in
+    {
+      inherit src npmDeps;
+      postPatch = syncPackageLock;
+    };
 
   mkNpmCliPackage =
     {
@@ -75,39 +117,22 @@ let
     }:
     let
       pin = base.readPin pinPath;
-      packageHash =
-        pin.platformPackageHashes.${base.system}
-          or (throw "Missing ${pname} ${pin.version} package hash for ${base.system}");
-      src = fetchurl {
-        url = npmTarballUrl {
-          inherit packageName tarballName;
-          version = pin.version;
-        };
-        hash = packageHash;
-      };
-      syncPackageLock = syncPackageJsonFromPackageLock {
-        inherit packageLock;
-        deleteScripts = true;
-      };
-      npmDeps = fetchNpmDeps {
-        name = "${pname}-${pin.version}-npm-deps";
-        inherit src;
-        hash = pin.npmVendorHash;
-        nativeBuildInputs = [ jq ];
-        env.LC_ALL = "C";
-        postPatch = syncPackageLock;
+      locked = lockedNpmSource {
+        inherit
+          fetchNpmDeps
+          jq
+          packageLock
+          packageName
+          pin
+          pname
+          tarballName
+          ;
       };
       packageRoot = "${placeholder "out"}/libexec/${pname}";
       runtimePath = lib.makeBinPath runtimeInputs;
     in
     buildNpmPackage {
-      inherit
-        npmDeps
-        pname
-        src
-        versionCheckKeepEnvironment
-        versionCheckProgramArg
-        ;
+      inherit pname versionCheckKeepEnvironment versionCheckProgramArg;
       inherit (pin) version;
 
       strictDeps = true;
@@ -121,9 +146,7 @@ let
       ++ extraNativeBuildInputs;
       nativeInstallCheckInputs = [ versionCheckHook ];
 
-      postPatch = ''
-        ${syncPackageLock}
-      '';
+      inherit (locked) src npmDeps postPatch;
 
       inherit npmInstallFlags;
       dontNpmBuild = true;
@@ -172,17 +195,23 @@ let
   mkNpmTarballPackage =
     {
       pname,
-      packageName ? pname,
+      platformPackages ? null,
+      packageName ? if platformPackages == null then pname else base.releaseTarget pname platformPackages,
       tarballName ? npmTarballName packageName,
-      targets ? lib.genAttrs (builtins.attrNames
-        (base.readPin (args.pinPath or base.defaultPinPath)).platformPackageHashes
-      ) lib.id,
+      targets ?
+        if platformPackages != null then
+          platformPackages
+        else
+          lib.genAttrs (builtins.attrNames
+            (base.readPin (args.pinPath or base.defaultPinPath)).platformPackageHashes
+          ) lib.id,
       asset ? ({ version, ... }: "${tarballName}-${version}.tgz"),
       ...
     }@args:
     base.mkReleaseBinaryPackage (
       removeAttrs args [
         "packageName"
+        "platformPackages"
         "tarballName"
       ]
       // {
@@ -193,6 +222,7 @@ let
 in
 {
   inherit
+    lockedNpmSource
     mkNpmCliPackage
     mkNpmTarballPackage
     npmTarballName
