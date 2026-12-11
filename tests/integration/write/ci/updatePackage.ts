@@ -14,6 +14,29 @@ describe("package update version gate", (): void => {
     assertVersionAdvanced("example", "2026.06.09", "2026.07.04", calendarVersionScheme);
   });
 
+  it("updates legacy Nix unstable pins while rejecting equal dates and rollbacks", (): void => {
+    assertVersionAdvanced(
+      "harmonyOs-sans",
+      "0-unstable-2023-02-26",
+      "0-unstable-2024-01-01",
+      calendarVersionScheme
+    );
+    for (const version of ["0-unstable-2023-02-26", "2023.02.26", "0-unstable-2023-02-25"]) {
+      assertThrows(
+        (): void => {
+          assertVersionAdvanced(
+            "harmonyOs-sans",
+            "0-unstable-2023-02-26",
+            version,
+            calendarVersionScheme
+          );
+        },
+        UpdateError,
+        "without a version advance"
+      );
+    }
+  });
+
   it("rejects build metadata as a version advance", (): void => {
     assertThrows(
       (): void => {

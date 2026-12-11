@@ -69,7 +69,11 @@ const CALENDAR_MONTH_DAYS = [
 ] as const;
 
 function calendarVersionParts(version: string): readonly [number, number, number] | null {
-  const match = /^(?<year>\d{4})\.(?<month>\d{2})\.(?<day>\d{2})$/u.exec(version);
+  const calendar = version.replace(
+    /^0-unstable-(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$/u,
+    "$<year>.$<month>.$<day>"
+  );
+  const match = /^(?<year>\d{4})\.(?<month>\d{2})\.(?<day>\d{2})$/u.exec(calendar);
   const yearText = match?.groups?.["year"];
   const monthText = match?.groups?.["month"];
   const dayText = match?.groups?.["day"];
