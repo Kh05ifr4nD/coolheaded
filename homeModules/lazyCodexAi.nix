@@ -29,6 +29,9 @@ let
     (
       lazyCodexAiProject="$(mktemp -d "''${TMPDIR:-/tmp}/lazycodex-ai-project.XXXXXX")"
       trap 'rm -rf "$lazyCodexAiProject"' EXIT
+      # Project cleanup walks up to the nearest Git root, even with OMO_CODEX_PROJECT set.
+      mkdir "$lazyCodexAiProject/.git"
+      export DO_NOT_TRACK=1
       ${command}
     )
   '';
@@ -102,7 +105,6 @@ in
                 run env \
                   CODEX_HOME=${lib.escapeShellArg codexHome} \
                   OMO_CODEX_PROJECT="$lazyCodexAiProject" \
-                  OMO_CODEX_DISABLE_POSTHOG=1 \
                   ${lib.escapeShellArgs installArguments}
               fi
             ''
@@ -114,7 +116,6 @@ in
                 run env \
                   CODEX_HOME=${lib.escapeShellArg codexHome} \
                   OMO_CODEX_PROJECT="$lazyCodexAiProject" \
-                  OMO_CODEX_DISABLE_POSTHOG=1 \
                   "$previousPackage/bin/lazycodex-ai" uninstall --json
               fi
             '');
