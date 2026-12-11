@@ -23,7 +23,7 @@ on:
         required: false
         type: boolean
         default: true
-      updateDenoDependencies:
+      updateBunDependencies:
         required: false
         type: boolean
         default: true
@@ -34,7 +34,7 @@ on:
   schedule:
     # Package releases change frequently; check them twice daily.
     - cron: "0 0,12 * * *"
-    # Flake and Deno lock inputs change less often; check them weekly.
+    # Flake and Bun lock inputs change less often; check them weekly.
     - cron: "0 6 * * 0"
 jobs:
   discover:
@@ -53,10 +53,10 @@ jobs:
         env:
           INPUTS: ${{ inputs.inputs }}
           PACKAGES: ${{ inputs.packages }}
-          UPDATE_DENO_DEPENDENCIES: ${{ github.event_name == 'workflow_dispatch' && inputs.updateDenoDependencies != false || github.event.schedule == '0 6 * * 0' }}
+          UPDATE_BUN_DEPENDENCIES: ${{ github.event_name == 'workflow_dispatch' && inputs.updateBunDependencies != false || github.event.schedule == '0 6 * * 0' }}
           UPDATE_FLAKE_INPUTS: ${{ github.event_name == 'workflow_dispatch' && inputs.updateFlakeInputs != false || github.event.schedule == '0 6 * * 0' }}
           UPDATE_PACKAGES: ${{ github.event_name == 'workflow_dispatch' && inputs.updatePackages != false || github.event.schedule == '0 0,12 * * *' }}
-        run: nix develop -c deno run --allow-env --allow-read --allow-run --allow-write .github/ci/update/discover.ts
+        run: nix develop -c bun run .github/ci/update/discover.ts
   prepare:
     needs: discover
     if: needs.discover.outputs.hasUpdates == 'true'
@@ -75,9 +75,9 @@ jobs:
       - uses: cachix/install-nix-action@b97f05dcb019ddea06450a50ef6203d2fdc19fee # v31
       - name: Prepare update branch
         env:
-          UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/denoDependencies' }}
+          UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/bunDependencies' }}
           UPDATE_BASE_REF: main
-        run: nix develop -c deno run --allow-run .github/ci/update/branch.ts "$UPDATE_BRANCH" "$UPDATE_BASE_REF"
+        run: nix develop -c bun run .github/ci/update/branch.ts "$UPDATE_BRANCH" "$UPDATE_BASE_REF"
       - id: update
         name: Run update
         env:
@@ -87,13 +87,13 @@ jobs:
         run: |
           case "${{ matrix.kind }}" in
             package)
-              nix develop -c deno run --allow-env --allow-net --allow-read --allow-run --allow-write .github/ci/update/run/package.ts "${{ matrix.name }}"
+              nix develop -c bun run .github/ci/update/run/package.ts "${{ matrix.name }}"
               ;;
             flakeInput)
-              nix develop -c deno run --allow-env --allow-read --allow-run --allow-write .github/ci/update/run/flakeInput.ts "${{ matrix.name }}"
+              nix develop -c bun run .github/ci/update/run/flakeInput.ts "${{ matrix.name }}"
               ;;
-            denoDependencies)
-              nix develop -c deno task update:denoDependencies
+            bunDependencies)
+              nix develop -c bun run update:bunDependencies
               ;;
           esac
       - if: steps.update.outputs.updated == 'true'
@@ -155,8 +155,9 @@ jobs:
       - uses: cachix/install-nix-action@b97f05dcb019ddea06450a50ef6203d2fdc19fee # v31
       - name: Compile trusted publisher
         run: >-
-          nix develop -c deno compile --allow-env --allow-run
-          --output "$RUNNER_TEMP/pull-request" .github/ci/update/pullRequest.ts
+          nix develop -c bun build --compile
+          --no-compile-autoload-dotenv --no-compile-autoload-bunfig
+          --outfile "$RUNNER_TEMP/pull-request" .github/ci/update/pullRequest.ts
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: update-${{ matrix.kind }}-${{ matrix.name }}
@@ -189,7 +190,7 @@ jobs:
         name: Apply update patch
         env:
           ARTIFACT: ${{ runner.temp }}/update-artifact
-          UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/denoDependencies' }}
+          UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/bunDependencies' }}
         run: |
           git apply --check "$ARTIFACT/update.patch"
           git apply --index "$ARTIFACT/update.patch"
@@ -219,17 +220,17 @@ jobs:
           GIT_CONFIG_COUNT: 1
           GIT_CONFIG_KEY_0: core.hooksPath
           GIT_CONFIG_VALUE_0: /dev/null
-          UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/denoDependencies' }}
+          UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/bunDependencies' }}
           UPDATE_BODY: ${{ matrix.kind == 'package' && format('Automated package update for {0} from {1} to {2}.', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || matrix.kind == 'flakeInput' && format('Automated flake input update for {0} from {1} to {2}.', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || '' }}
-          UPDATE_LABELS: ${{ matrix.kind == 'package' && 'dependencies,automated,package' || matrix.kind == 'flakeInput' && 'dependencies,automated,flakeInput' || 'dependencies,automated,denoDependencies' }}
+          UPDATE_LABELS: ${{ matrix.kind == 'package' && 'dependencies,automated,package' || matrix.kind == 'flakeInput' && 'dependencies,automated,flakeInput' || 'dependencies,automated,bunDependencies' }}
           UPDATE_TITLE: >-
-            ${{ matrix.kind == 'package' && format('{0}: {1} -> {2}', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || matrix.kind == 'flakeInput' && format('flake.lock: update {0}', matrix.name) || 'deno.lock: update Deno dependencies' }}
+            ${{ matrix.kind == 'package' && format('{0}: {1} -> {2}', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || matrix.kind == 'flakeInput' && format('flake.lock: update {0}', matrix.name) || 'bun.lock: update Bun dependencies' }}
         run: |
           changelog="$(cat "$RUNNER_TEMP/update-artifact/changelog")"
           body="$UPDATE_BODY"
           if [ -n "$changelog" ] && [ "${{ matrix.kind }}" = package ]; then
             body="$body"$'\n\n'"$changelog"
-          elif [ "${{ matrix.kind }}" = denoDependencies ]; then
+          elif [ "${{ matrix.kind }}" = bunDependencies ]; then
             body="$changelog"
           fi
           "$RUNNER_TEMP/pull-request" \

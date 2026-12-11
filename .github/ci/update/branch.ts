@@ -1,7 +1,6 @@
-#!/usr/bin/env -S deno run --allow-run
-
+#!/usr/bin/env bun
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
-import { denoCommandRunner } from "coolheaded/core/denoCommandRunner.ts";
+import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 import { run } from "coolheadedCi/process.ts";
 
 const DEFAULT_BASE_REF = "main";
@@ -45,11 +44,11 @@ async function main(args: readonly string[]): Promise<void> {
     throw new Error("Usage: branch.ts <branch>");
   }
 
-  await prepareBranch(branch, denoCommandRunner, baseRef);
+  await prepareBranch(branch, bunCommandRunner, baseRef);
 }
 
 if (import.meta.main) {
-  void main(Deno.args);
+  void main(Bun.argv.slice(2));
 }
 
 export { prepareBranch };

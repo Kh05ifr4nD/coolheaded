@@ -5,8 +5,7 @@ import {
   updateNewerPinVersion
 } from "coolheaded/core/updateScript.ts";
 import { Effect } from "effect";
-import type { IsExact } from "./testingTypes.ts";
-import { assertType } from "@jsr/std__testing/types";
+import { expectTypeOf } from "bun:test";
 
 interface LatestVersionError extends Error {
   readonly _tag: "LatestVersionError";
@@ -48,19 +47,13 @@ type NewerChannel =
 type UpdatedChannel =
   typeof updated extends Effect.Effect<unknown, infer ErrorChannel> ? ErrorChannel : never;
 
-assertType<IsExact<typeof requestedOrLatest, Effect.Effect<string, LatestVersionError>>>(true);
-assertType<
-  IsExact<
-    typeof requestedOrNewer,
-    Effect.Effect<string | undefined, LatestVersionError | UpdateErrorType>
-  >
->(true);
-assertType<
-  IsExact<
-    typeof updated,
-    Effect.Effect<void, LatestVersionError | UpdateErrorType | UpdateVersionError>
-  >
->(true);
-assertType<Error extends LatestChannel ? true : false>(false);
-assertType<Error extends NewerChannel ? true : false>(false);
-assertType<Error extends UpdatedChannel ? true : false>(false);
+expectTypeOf<typeof requestedOrLatest>().toEqualTypeOf<Effect.Effect<string, LatestVersionError>>();
+expectTypeOf<typeof requestedOrNewer>().toEqualTypeOf<
+  Effect.Effect<string | undefined, LatestVersionError | UpdateErrorType>
+>();
+expectTypeOf<typeof updated>().toEqualTypeOf<
+  Effect.Effect<void, LatestVersionError | UpdateErrorType | UpdateVersionError>
+>();
+expectTypeOf<Error extends LatestChannel ? true : false>().toEqualTypeOf<false>();
+expectTypeOf<Error extends NewerChannel ? true : false>().toEqualTypeOf<false>();
+expectTypeOf<Error extends UpdatedChannel ? true : false>().toEqualTypeOf<false>();

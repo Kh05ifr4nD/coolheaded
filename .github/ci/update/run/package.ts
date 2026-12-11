@@ -1,5 +1,4 @@
-#!/usr/bin/env -S deno run --allow-env --allow-read --allow-run --allow-write
-
+#!/usr/bin/env bun
 import {
   assertOnlyChangedFiles,
   changedFiles,
@@ -13,7 +12,7 @@ import {
 import { semverVersionScheme, versionSchemeFromName } from "coolheaded/core/version.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { UpdateError } from "coolheaded/core/updateScript.ts";
-import { denoCommandRunner } from "coolheaded/core/denoCommandRunner.ts";
+import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 
 type VersionScheme = ReturnType<typeof versionSchemeFromName>;
 
@@ -112,22 +111,12 @@ async function runPackage(
   name: string,
   runner: CommandRunner,
   version?: string,
-  currentVersion = Deno.env.get("CURRENT_VERSION"),
+  currentVersion = Bun.env["CURRENT_VERSION"],
   versionScheme: VersionScheme = semverVersionScheme
 ): Promise<void> {
   await run(
     runner,
-    [
-      "deno",
-      "run",
-      "--allow-env",
-      "--allow-net",
-      "--allow-read",
-      "--allow-run",
-      "--allow-write",
-      `packages/${name}/update.ts`,
-      ...(version === undefined ? [] : [version])
-    ],
+    ["bun", "run", `packages/${name}/update.ts`, ...(version === undefined ? [] : [version])],
     { capture: false }
   );
 
@@ -168,15 +157,15 @@ async function main(args: readonly string[]): Promise<void> {
 
   await runPackage(
     name,
-    denoCommandRunner,
+    bunCommandRunner,
     version,
     undefined,
-    versionSchemeFromName(Deno.env.get("VERSION_SCHEME"))
+    versionSchemeFromName(Bun.env["VERSION_SCHEME"])
   );
 }
 
 if (import.meta.main) {
-  void main(Deno.args);
+  void main(Bun.argv.slice(2));
 }
 
 export { assertVersionAdvanced, runPackage };

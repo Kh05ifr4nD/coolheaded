@@ -1,5 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
 import { Effect } from "effect";
 import { UpdateError } from "coolheaded/core/updateScript.ts";
+import nodePath from "node:path";
+import { tmpdir } from "node:os";
 
 function temporaryDirectory(): Effect.Effect<string, Error> {
   return Effect.tryPromise({
@@ -9,7 +12,7 @@ function temporaryDirectory(): Effect.Effect<string, Error> {
         : new UpdateError("Failed to create temporary directory");
     },
     async try(): Promise<string> {
-      return await Deno.makeTempDir({ prefix: "coolheaded-" });
+      return await mkdtemp(nodePath.join(tmpdir(), "coolheaded-"));
     }
   });
 }
@@ -20,7 +23,7 @@ function removeDirectory(path: string): Effect.Effect<void, Error> {
       return error instanceof Error ? error : new UpdateError(`Failed to remove ${path}`);
     },
     async try(): Promise<void> {
-      await Deno.remove(path, { recursive: true });
+      await rm(path, { recursive: true });
     }
   });
 }

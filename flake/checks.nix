@@ -49,15 +49,11 @@ let
   checkNames = checkNameState.seen;
   duplicateCheckNames = lib.unique checkNameState.duplicates;
   packageVsCheckNames = lib.intersectLists (builtins.attrNames packages) checkNames;
-  builtinCheckConflicts = lib.intersectLists [ "denoDependencies" "evaluation" "paseoHomeModule" ] (
+  builtinCheckConflicts = lib.intersectLists [ "bunDependencies" "evaluation" "paseoHomeModule" ] (
     builtins.attrNames packages ++ checkNames
   );
   packageChecks = lib.foldl' (merged: { checks, ... }: merged // checks) { } packageCheckOutputs;
-  denoDependencies = import ./denoDependencies.nix {
-    inherit pkgs;
-    inherit (pkgs) lib;
-    deno = pkgs.deno;
-  };
+  bunDependencies = import ./bunDependencies.nix { inherit pkgs; };
   evaluation = import ./evaluation.nix {
     inherit
       inputs
@@ -77,4 +73,4 @@ else if packageVsCheckNames != [ ] then
 else if builtinCheckConflicts != [ ] then
   throw "built-in check name conflicts: ${lib.concatStringsSep ", " builtinCheckConflicts}"
 else
-  packages // packageChecks // { inherit denoDependencies evaluation paseoHomeModule; }
+  packages // packageChecks // { inherit bunDependencies evaluation paseoHomeModule; }

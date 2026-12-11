@@ -1,0 +1,9 @@
+env = false
+
+[install]
+auto = "disable"
+ignoreScripts = true
+
+[fmt]
+trailingComma = "none"
+printWidth = 100

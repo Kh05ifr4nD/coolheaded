@@ -8,7 +8,7 @@ import type {
   JsonResponse
 } from "coolheaded/core/httpClient.ts";
 import type { Effect } from "effect";
-import { assertEquals } from "@jsr/std__assert";
+import { assertEquals } from "coolheadedTestSupport/assert.ts";
 
 type ExpectedHttpRequest = Readonly<{
   readonly effect: () => Effect.Effect<HttpResponse, HttpClientError>;

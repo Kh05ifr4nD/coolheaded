@@ -1,7 +1,7 @@
 import type { UpdateModel, UpdateReal } from "./updateStateContract.ts";
 import { requests, success } from "./updateStateOracle.ts";
 import { FakeCommandRunner } from "coolheadedTestSupport/commandRunner.ts";
-import { assertEquals } from "@jsr/std__assert";
+import { assertEquals } from "coolheadedTestSupport/assert.ts";
 import { createOrUpdatePullRequest } from "coolheadedCi/update/pullRequest.ts";
 import type fc from "fast-check";
 

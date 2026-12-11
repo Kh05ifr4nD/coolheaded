@@ -1,5 +1,4 @@
-#!/usr/bin/env -S deno run --allow-env --allow-read --allow-write
-
+#!/usr/bin/env bun
 import { isRecord, readJson, writeOutput } from "coolheadedCi/process.ts";
 
 interface MatrixItem {
@@ -42,7 +41,7 @@ function lockedRev(node: unknown): string {
 }
 
 function filteredNames(): readonly string[] | null {
-  const inputs = Deno.env.get("INPUTS")?.trim();
+  const inputs = Bun.env["INPUTS"]?.trim();
   return inputs === undefined || inputs.length === 0 ? null : inputs.split(/\s+/u);
 }
 

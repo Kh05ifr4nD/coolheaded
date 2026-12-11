@@ -1,4 +1,5 @@
 import { checkedLayout } from "coolheaded/repo/layout/check.ts";
+import { pathToFileURL } from "node:url";
 
 type LayoutRunOutcome =
   | Readonly<{ readonly kind: "passed" }>
@@ -24,10 +25,10 @@ async function layoutRun(
 }
 
 async function main(moduleUrl: string): Promise<void> {
-  const outcome = await layoutRun(moduleUrl, Deno.mainModule, checkedLayout);
+  const outcome = await layoutRun(moduleUrl, pathToFileURL(Bun.main).href, checkedLayout);
   if (outcome.kind === "failed") {
-    await Deno.stderr.write(new globalThis.TextEncoder().encode(outcome.stderr));
-    Deno.exit(outcome.exitCode);
+    await Bun.write(Bun.stderr, outcome.stderr);
+    globalThis.process.exitCode = outcome.exitCode;
   }
 }
 

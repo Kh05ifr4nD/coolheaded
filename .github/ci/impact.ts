@@ -1,11 +1,11 @@
-#!/usr/bin/env -S deno run --allow-env --allow-read --allow-run
-
+#!/usr/bin/env bun
 import { run, writeOutput, writeStderr } from "./process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { SYSTEM_TARGETS } from "coolheaded/system/target.ts";
 import { activatedCheck } from "./model.ts";
-import { denoCommandRunner } from "coolheaded/core/denoCommandRunner.ts";
-import { toFileUrl } from "@jsr/std__path";
+import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
+import { pathToFileURL } from "node:url";
+import process from "node:process";
 
 const CHECK_DRV_PATHS_EXPR =
   'checks: builtins.mapAttrs (_: check: builtins.unsafeDiscardStringContext check.drvPath) (builtins.removeAttrs checks [ "pre-commit" "treefmt" ])';
@@ -26,7 +26,7 @@ function checksFromInput(value: string | undefined): readonly string[] {
 }
 
 function localGitFlakeRef(rev: string): string {
-  return `git+${toFileUrl(Deno.cwd()).href}?rev=${encodeURIComponent(rev)}`;
+  return `git+${pathToFileURL(process.cwd()).href}?rev=${encodeURIComponent(rev)}`;
 }
 
 function selectBaselineRevision(eventName?: string, eventBefore?: string): string {
@@ -282,8 +282,8 @@ async function requestedActivatedChecks(
 async function discoverChangeImpact(runner: CommandRunner): Promise<void> {
   const currentDrvPathsBySystem = await checkDrvPathsBySystem(".", runner);
   const availableBySystem = availableChecksBySystem(currentDrvPathsBySystem);
-  const eventName = Deno.env.get("GITHUB_EVENT_NAME");
-  const eventBefore = Deno.env.get("GITHUB_EVENT_BEFORE");
+  const eventName = Bun.env["GITHUB_EVENT_NAME"];
+  const eventBefore = Bun.env["GITHUB_EVENT_BEFORE"];
   const event: ChangeEvent = {
     ...(eventBefore === undefined ? {} : { before: eventBefore }),
     ...(eventName === undefined ? {} : { name: eventName })
@@ -291,8 +291,8 @@ async function discoverChangeImpact(runner: CommandRunner): Promise<void> {
 
   const include = await requestedActivatedChecks(
     event,
-    Deno.env.get("CHECKS"),
-    Deno.env.get("ACTIVATE_ALL_CHECKS"),
+    Bun.env["CHECKS"],
+    Bun.env["ACTIVATE_ALL_CHECKS"],
     availableBySystem,
     currentDrvPathsBySystem,
     runner
@@ -303,7 +303,7 @@ async function discoverChangeImpact(runner: CommandRunner): Promise<void> {
 }
 
 if (import.meta.main) {
-  void discoverChangeImpact(denoCommandRunner);
+  void discoverChangeImpact(bunCommandRunner);
 }
 
 export {

@@ -1,9 +1,8 @@
-#!/usr/bin/env -S deno run --allow-env --allow-run --allow-write
-
+#!/usr/bin/env bun
 import { isRecord, run, writeOutput } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import type { VersionSchemeName } from "coolheaded/core/version.ts";
-import { denoCommandRunner } from "coolheaded/core/denoCommandRunner.ts";
+import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 
 interface MatrixItem {
   readonly currentVersion: string;
@@ -49,7 +48,7 @@ in
 `;
 
 function filteredNames(): readonly string[] | null {
-  const packages = Deno.env.get("PACKAGES")?.trim();
+  const packages = Bun.env["PACKAGES"]?.trim();
   return packages === undefined || packages.length === 0 ? null : packages.split(/\s+/u);
 }
 
@@ -97,7 +96,7 @@ async function discoverPackage(
 }
 
 async function main(): Promise<void> {
-  const include = await discoverPackage(denoCommandRunner, filteredNames());
+  const include = await discoverPackage(bunCommandRunner, filteredNames());
   await writeOutput("matrix", JSON.stringify({ include }));
   await writeOutput("hasUpdates", String(include.length > 0));
 }

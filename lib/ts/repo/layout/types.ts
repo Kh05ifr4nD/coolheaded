@@ -37,7 +37,7 @@ type RepositorySnapshot = Readonly<{
   readonly layoutSha256: string;
   readonly head: string;
   readonly indexTree: string;
-  readonly tools: Readonly<Record<LayoutCommand | "deno", ToolIdentity>>;
+  readonly tools: Readonly<Record<LayoutCommand | "bun", ToolIdentity>>;
 }>;
 
 type SnapshotChangedComponent =
@@ -45,7 +45,7 @@ type SnapshotChangedComponent =
   | "layoutSha256"
   | "head"
   | "indexTree"
-  | `tools.${LayoutCommand | "deno"}.${keyof ToolIdentity}`;
+  | `tools.${LayoutCommand | "bun"}.${keyof ToolIdentity}`;
 
 type SnapshotChangedError = Error &
   Readonly<{

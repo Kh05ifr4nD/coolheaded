@@ -6,31 +6,20 @@ pkgs.mkShellNoCC {
     pre-commit.settings.enabledPackages
     ++ [ treefmt.build.wrapper ]
     ++ [
+      (import ./testSandbox.nix { inherit pkgs; })
       pkgs.cue
-      pkgs.deno
+      pkgs.bun
       pkgs.git
     ]
   );
 
   shellHook = ''
     export COOLHEADED_CUE="${pkgs.cue}/bin/cue"
-    export COOLHEADED_DENO="${pkgs.deno}/bin/deno"
+    export COOLHEADED_BUN="${pkgs.bun}/bin/bun"
     export COOLHEADED_GIT="${pkgs.git}/bin/git"
-    export COOLHEADED_GIT_DIR="$(${pkgs.git}/bin/git rev-parse --path-format=absolute --git-common-dir)"
+
     ${config.pre-commit.shellHook}
 
-    generatedDir="$PWD/.generated"
-    denoTypesPath="$generatedDir/deno.d.ts"
-
-    mkdir -p "$generatedDir"
-    denoTypesTmp="$(mktemp "$generatedDir/deno.d.ts.XXXXXX")"
-    ${pkgs.deno}/bin/deno types > "$denoTypesTmp"
-    if ! cmp -s "$denoTypesTmp" "$denoTypesPath"; then
-      mv "$denoTypesTmp" "$denoTypesPath"
-    else
-      rm "$denoTypesTmp"
-    fi
-
-    deno install
+    bun install --frozen-lockfile --ignore-scripts
   '';
 }

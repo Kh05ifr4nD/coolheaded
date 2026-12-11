@@ -1,10 +1,11 @@
-#!/usr/bin/env -S deno run --allow-env --allow-read --allow-run --allow-write
+#!/usr/bin/env bun
 
 import type {
   CommandRequest,
   CommandResult,
   CommandRunner
 } from "coolheaded/core/commandRunner.ts";
+import { readFile, writeFile } from "node:fs/promises";
 
 interface RunOptions {
   readonly capture?: boolean;
@@ -36,11 +37,11 @@ class CommandExitError extends Error {
 }
 
 async function writeStdout(text: string): Promise<void> {
-  await Deno.stdout.write(new globalThis.TextEncoder().encode(`${text}\n`));
+  await Bun.write(Bun.stdout, `${text}\n`);
 }
 
 async function writeStderr(text: string): Promise<void> {
-  await Deno.stderr.write(new globalThis.TextEncoder().encode(`${text}\n`));
+  await Bun.write(Bun.stderr, `${text}\n`);
 }
 
 async function run(
@@ -97,22 +98,22 @@ async function changedFiles(runner: CommandRunner): Promise<readonly string[]> {
 }
 
 async function writeOutput(key: string, value: string): Promise<void> {
-  const outputPath = Deno.env.get("GITHUB_OUTPUT");
+  const outputPath = Bun.env["GITHUB_OUTPUT"];
   if (outputPath === undefined) {
     await writeStdout(`output: ${key}=${value}`);
     return;
   }
 
   const delimiter = `coolheaded_${key}_${globalThis.crypto.randomUUID()}`;
-  await Deno.writeTextFile(
+  await writeFile(
     outputPath,
     value.includes("\n") ? `${key}<<${delimiter}\n${value}\n${delimiter}\n` : `${key}=${value}\n`,
-    { append: true }
+    { flag: "a" }
   );
 }
 
 async function readJson(path: string): Promise<unknown> {
-  return JSON.parse(await Deno.readTextFile(path));
+  return JSON.parse(await readFile(path, "utf8"));
 }
 
 async function nixEvalRaw(runner: CommandRunner, expr: string): Promise<string> {

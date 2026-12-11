@@ -26,4 +26,4 @@
 
 永远使用 `nix fmt`。
 
-特别地，对于 ts 文件，禁用 `deno fmt`；唯一标准为 treefmt-nix 提供的 oxfmt。
+TypeScript 文件通过 treefmt-nix 调用 `bun fmt`。

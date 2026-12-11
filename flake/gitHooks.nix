@@ -40,36 +40,28 @@ let
     else
       pkgs.oxlint;
 
-  denoDependencies = import ./denoDependencies.nix {
-    inherit pkgs;
-    inherit (pkgs) lib;
-    deno = pkgs.deno;
-  };
+  bunDependencies = import ./bunDependencies.nix { inherit pkgs; };
 
-  preCommitRootSrc =
-    pkgs.runCommand "coolheaded-pre-commit-source" { nativeBuildInputs = [ pkgs.deno ]; }
-      ''
-        cp -a ${pkgs.lib.cleanSource ../.} "$out"
-        chmod -R u+w "$out"
-        cp -a ${denoDependencies}/node_modules "$out/node_modules"
-        mkdir -p "$out/.generated"
-        deno types > "$out/.generated/deno.d.ts"
-      '';
+  preCommitRootSrc = pkgs.runCommand "coolheaded-pre-commit-source" { } ''
+    cp -a ${pkgs.lib.cleanSource ../.} "$out"
+    chmod -R u+w "$out"
+    cp -a ${bunDependencies}/node_modules "$out/node_modules"
+  '';
 
-  denoTaskHook =
+  bunTaskHook =
     task: extraPackages:
     let
-      command = pkgs.writeShellScript "coolheaded-deno-task" ''
+      command = pkgs.writeShellScript "coolheaded-bun-task" ''
         export COOLHEADED_CUE=${pkgs.cue}/bin/cue
-        export COOLHEADED_DENO=${pkgs.deno}/bin/deno
+        export COOLHEADED_BUN=${pkgs.bun}/bin/bun
         export COOLHEADED_GIT=${pkgs.git}/bin/git
-        export COOLHEADED_GIT_DIR="$(${pkgs.git}/bin/git rev-parse --path-format=absolute --git-common-dir)"
-        exec ${pkgs.deno}/bin/deno task ${task} "$@"
+
+        exec ${pkgs.bun}/bin/bun run ${task} "$@"
       '';
     in
     {
       enable = true;
-      package = pkgs.deno;
+      package = pkgs.bun;
       extraPackages = extraPackages ++ [ pkgs.git ];
       entry = "${command}";
       pass_filenames = false;
@@ -108,16 +100,11 @@ in
       stages = [ "prepare-commit-msg" ];
     };
 
-    denoCheck = denoTaskHook "check" [ pkgs.cue ];
-    denoTest = denoTaskHook "test:runtime" [ pkgs.cue ];
-
-    denolint = {
-      enable = true;
-      package = pkgs.deno;
-      pass_filenames = false;
-      always_run = true;
-      settings.configPath = "deno.jsonc";
-    };
+    bunCheck = bunTaskHook "check" [ pkgs.cue ];
+    bunTest = bunTaskHook "test:runtime" [
+      pkgs.cue
+      (import ./testSandbox.nix { inherit pkgs; })
+    ];
 
     actionlint = {
       enable = true;

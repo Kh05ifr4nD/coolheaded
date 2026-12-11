@@ -1,6 +1,6 @@
 import {
+  bunToolIdentity,
   commandOutput,
-  denoToolIdentity,
   digestFile,
   digestText,
   toolIdentity
@@ -11,7 +11,7 @@ import {
   internalInvariantError
 } from "coolheaded/repo/layout/model.ts";
 import type { RepositorySnapshot } from "coolheaded/repo/layout/types.ts";
-import { join } from "@jsr/std__path";
+import nodePath from "node:path";
 
 type GitNodeKind = "file" | "executable" | "symlink" | "gitlink";
 
@@ -174,13 +174,13 @@ async function repositorySnapshot(
   repositoryRootPath: string,
   enumeration: RepositoryEnumeration
 ): Promise<RepositorySnapshot> {
-  const [head, indexTree, layoutSha256, enumerationSha256, cue, deno, git] = await Promise.all([
+  const [head, indexTree, layoutSha256, enumerationSha256, cue, bun, git] = await Promise.all([
     gitHead(repositoryRootPath),
     gitIndexTree(repositoryRootPath),
-    digestFile(join(repositoryRootPath, "layout.cue")),
+    digestFile(nodePath.join(repositoryRootPath, "layout.cue")),
     enumerationDigest(enumeration),
     toolIdentity("cue"),
-    denoToolIdentity(),
+    bunToolIdentity(),
     toolIdentity("git")
   ]);
 
@@ -189,7 +189,7 @@ async function repositorySnapshot(
     head,
     indexTree,
     layoutSha256,
-    tools: { cue, deno, git }
+    tools: { bun, cue, git }
   };
 }
 

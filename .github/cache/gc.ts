@@ -35,10 +35,10 @@ function parsePositiveNumber(raw: string | undefined, fallback: number, name: st
 }
 
 function parseCliOptions(argv: string[]): CliOptions {
-  let dryRun = process.env.GC_DRY_RUN === "true";
-  let allowEmptyPins = process.env.GC_ALLOW_EMPTY_PINS === "true";
-  let retentionDays = parsePositiveNumber(process.env.GC_RETENTION_DAYS, 21, "GC_RETENTION_DAYS");
-  let graceHours = parsePositiveNumber(process.env.GC_GRACE_HOURS, 24, "GC_GRACE_HOURS");
+  let dryRun = Bun.env["GC_DRY_RUN"] === "true";
+  let allowEmptyPins = Bun.env["GC_ALLOW_EMPTY_PINS"] === "true";
+  let retentionDays = parsePositiveNumber(Bun.env["GC_RETENTION_DAYS"], 21, "GC_RETENTION_DAYS");
+  let graceHours = parsePositiveNumber(Bun.env["GC_GRACE_HOURS"], 24, "GC_GRACE_HOURS");
 
   for (const arg of argv) {
     if (arg === "--dry-run") {

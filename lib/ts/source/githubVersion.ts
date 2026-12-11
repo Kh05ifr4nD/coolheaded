@@ -21,27 +21,11 @@ interface GitHubRelease {
 }
 type GitHubVersionSource = "releases" | "tags";
 type GitHubVersionError = JsonClientError | VersionSourceError;
-interface RuntimeEnv {
-  readonly get: (name: string) => string | undefined;
-}
-interface RuntimeWithEnv {
-  readonly env: RuntimeEnv;
-}
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function isRuntimeWithEnv(value: unknown): value is RuntimeWithEnv {
-  if (!isRecord(value) || !isRecord(value["env"])) {
-    return false;
-  }
-  return typeof value["env"]["get"] === "function";
-}
-function envValue(name: string): string | undefined {
-  const runtime = Reflect.get(globalThis, "Deno");
-  return isRuntimeWithEnv(runtime) ? runtime.env.get(name) : undefined;
-}
 function gitHubHeaders(): Readonly<Record<string, string>> {
-  const token = envValue("GH_TOKEN") ?? envValue("GITHUB_TOKEN");
+  const token = Bun.env["GH_TOKEN"] ?? Bun.env["GITHUB_TOKEN"];
   return token === undefined || token.length === 0
     ? { accept: "application/vnd.github+json" }
     : {

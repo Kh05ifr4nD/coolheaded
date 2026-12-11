@@ -216,29 +216,29 @@ export function validatePinRecord(raw: unknown, label: string): PinRecord {
     throw new Error(`Pin file ${label} must be a JSON object`);
   }
   const obj = raw as Record<string, unknown>;
-  if (obj.schemaVersion !== 1) {
-    throw new Error(`Unsupported pin schemaVersion in ${label}: ${String(obj.schemaVersion)}`);
+  if (obj["schemaVersion"] !== 1) {
+    throw new Error(`Unsupported pin schemaVersion in ${label}: ${String(obj["schemaVersion"])}`);
   }
   for (const field of ["repo", "system", "package", "gitRev", "updatedAt"] as const) {
     if (typeof obj[field] !== "string" || (obj[field] as string).length === 0) {
       throw new Error(`Pin file ${label} missing string field ${field}`);
     }
   }
-  if (!Array.isArray(obj.rootHashes) || obj.rootHashes.length === 0) {
+  if (!Array.isArray(obj["rootHashes"]) || obj["rootHashes"].length === 0) {
     throw new Error(`Pin file ${label} must contain non-empty rootHashes`);
   }
   const rootHashes: string[] = [];
-  for (const hash of obj.rootHashes) {
+  for (const hash of obj["rootHashes"]) {
     if (typeof hash !== "string" || !STORE_HASH_RE.test(hash)) {
       throw new Error(`Pin file ${label} contains invalid rootHash: ${String(hash)}`);
     }
     rootHashes.push(hash);
   }
-  if (!Array.isArray(obj.rootStorePaths) || obj.rootStorePaths.length === 0) {
+  if (!Array.isArray(obj["rootStorePaths"]) || obj["rootStorePaths"].length === 0) {
     throw new Error(`Pin file ${label} must contain non-empty rootStorePaths`);
   }
   const rootStorePaths: string[] = [];
-  for (const storePath of obj.rootStorePaths) {
+  for (const storePath of obj["rootStorePaths"]) {
     if (typeof storePath !== "string" || !storePath.startsWith("/nix/store/")) {
       throw new Error(`Pin file ${label} contains invalid rootStorePath: ${String(storePath)}`);
     }
@@ -246,14 +246,14 @@ export function validatePinRecord(raw: unknown, label: string): PinRecord {
   }
 
   return {
-    gitRev: obj.gitRev as string,
-    package: obj.package as string,
-    repo: obj.repo as string,
+    gitRev: obj["gitRev"] as string,
+    package: obj["package"] as string,
+    repo: obj["repo"] as string,
     rootHashes,
     rootStorePaths,
     schemaVersion: 1,
-    system: obj.system as string,
-    updatedAt: obj.updatedAt as string
+    system: obj["system"] as string,
+    updatedAt: obj["updatedAt"] as string
   };
 }
 
@@ -278,7 +278,7 @@ export function computeGcPlan(input: GcPlanInput): GcPlan {
 
   const narinfoByHash = new Map<string, R2ObjectInfo>();
   for (const obj of narinfoObjects) {
-    const hash = narinfoHashFromKey(obj.key);
+    const hash = narinfoHashFromKey(obj["key"]);
     if (hash) {
       narinfoByHash.set(hash, obj);
     }
@@ -310,7 +310,7 @@ export function computeGcPlan(input: GcPlanInput): GcPlan {
   // 2. Seed all .narinfo objects within the rolling retention window
   const retentionCutoff = nowMs - retentionMs;
   for (const [hash, obj] of narinfoByHash) {
-    if (obj.lastModifiedMs >= retentionCutoff) {
+    if (obj["lastModifiedMs"] >= retentionCutoff) {
       enqueue(hash);
     }
   }
@@ -348,7 +348,7 @@ export function computeGcPlan(input: GcPlanInput): GcPlan {
   const deadNarinfoKeys: string[] = [];
   for (const [hash, obj] of narinfoByHash) {
     if (!liveNarinfoHashes.has(hash)) {
-      deadNarinfoKeys.push(obj.key);
+      deadNarinfoKeys.push(obj["key"]);
     }
   }
   deadNarinfoKeys.sort();

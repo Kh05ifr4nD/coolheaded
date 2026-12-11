@@ -13,11 +13,6 @@ in
       package = pkgs.nixfmt;
       strict = true;
     };
-    oxfmt = {
-      enable = true;
-      excludes = rootMarkdown;
-      package = pkgs.oxfmt;
-    };
     "rumdl-format" = {
       enable = true;
       includes = rootMarkdown;
@@ -34,9 +29,25 @@ in
   };
 
   settings = {
+    formatter.bun = {
+      command = "${pkgs.bun}/bin/bun";
+      options = [
+        "fmt"
+        "--no-script"
+      ];
+      includes = [
+        "*.ts"
+        "*.mjs"
+        "*.json"
+        "*.jsonc"
+        "*.md"
+        "*.yml"
+        "*.yaml"
+      ];
+      excludes = rootMarkdown;
+    };
     excludes = [
       "**/.gitignore"
-      "deno.lock"
       "flake.lock"
     ];
   };

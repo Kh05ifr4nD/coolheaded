@@ -1,11 +1,10 @@
-#!/usr/bin/env -S deno run --allow-env --allow-read --allow-run --allow-write
-
+#!/usr/bin/env bun
 import {
-  DENO_SNAPSHOT_HASH_FILE_PATH,
-  buildDenoSnapshotCheck,
-  isDenoSnapshotHashMismatch,
-  updateDenoSnapshotHash
-} from "coolheaded/repo/denoSnapshot.ts";
+  BUN_SNAPSHOT_HASH_FILE_PATH,
+  buildBunSnapshotCheck,
+  isBunSnapshotHashMismatch,
+  updateBunSnapshotHash
+} from "coolheaded/repo/bunSnapshot.ts";
 import {
   assertOnlyChangedFiles,
   changedFiles,
@@ -17,7 +16,7 @@ import {
   writeOutput
 } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
-import { denoCommandRunner } from "coolheaded/core/denoCommandRunner.ts";
+import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 
 async function lockedRevision(name: string, lockFilePath: string): Promise<string> {
   const lock = await readJson(lockFilePath);
@@ -35,30 +34,30 @@ async function lockedRevision(name: string, lockFilePath: string): Promise<strin
   return typeof rev === "string" ? rev.slice(0, 8) : "unknown";
 }
 
-async function repairDenoSnapshotHashIfNeeded(
+async function repairBunSnapshotHashIfNeeded(
   system: string,
   runner: CommandRunner,
   snapshotFilePath: string
 ): Promise<void> {
-  const result = await buildDenoSnapshotCheck(system, runner);
+  const result = await buildBunSnapshotCheck(system, runner);
 
   if (result.code === 0) {
     return;
   }
 
   const output = `${result.stdout}\n${result.stderr}`;
-  if (!isDenoSnapshotHashMismatch(output)) {
+  if (!isBunSnapshotHashMismatch(output)) {
     throw new Error(output);
   }
 
-  await updateDenoSnapshotHash(system, runner, snapshotFilePath);
+  await updateBunSnapshotHash(system, runner, snapshotFilePath);
 }
 
 async function runFlakeInput(
   name: string,
   runner: CommandRunner,
   lockFilePath = "flake.lock",
-  snapshotFilePath = DENO_SNAPSHOT_HASH_FILE_PATH
+  snapshotFilePath = BUN_SNAPSHOT_HASH_FILE_PATH
 ): Promise<void> {
   await run(runner, ["nix", "flake", "update", name], { capture: false });
 
@@ -67,11 +66,11 @@ async function runFlakeInput(
     return;
   }
 
-  await repairDenoSnapshotHashIfNeeded(await currentSystem(runner), runner, snapshotFilePath);
+  await repairBunSnapshotHashIfNeeded(await currentSystem(runner), runner, snapshotFilePath);
 
   assertOnlyChangedFiles(
     await changedFiles(runner),
-    (file: string): boolean => file === "flake.lock" || file === DENO_SNAPSHOT_HASH_FILE_PATH
+    (file: string): boolean => file === "flake.lock" || file === BUN_SNAPSHOT_HASH_FILE_PATH
   );
   await writeOutput("updated", "true");
   await writeOutput("newVersion", await lockedRevision(name, lockFilePath));
@@ -84,11 +83,11 @@ async function main(args: readonly string[]): Promise<void> {
     throw new Error("Usage: flakeInput.ts <name>");
   }
 
-  await runFlakeInput(name, denoCommandRunner);
+  await runFlakeInput(name, bunCommandRunner);
 }
 
 if (import.meta.main) {
-  void main(Deno.args);
+  void main(Bun.argv.slice(2));
 }
 
 export { runFlakeInput };

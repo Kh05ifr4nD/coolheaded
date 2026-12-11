@@ -19,8 +19,10 @@ import {
   repositorySnapshot,
   validateGitPathNames
 } from "coolheaded/repo/layout/git.ts";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { commandOutput } from "coolheaded/repo/layout/command.ts";
-import { join } from "@jsr/std__path";
+import nodePath from "node:path";
+import { tmpdir } from "node:os";
 
 const CUE_CONFORMANCE_MARKERS = [
   "conflicting values",
@@ -51,14 +53,12 @@ function isCueConformanceFailure(error: Readonly<ToolExecutionError>): boolean {
 async function withTemporaryDirectory<Success>(
   useDirectory: (directoryPath: string) => Promise<Success>
 ): Promise<Success> {
-  const directoryPath = await Deno.makeTempDir({
-    prefix: "coolheaded-layout-"
-  });
+  const directoryPath = await mkdtemp(nodePath.join(tmpdir(), "coolheaded-layout-"));
 
   try {
     return await useDirectory(directoryPath);
   } finally {
-    await Deno.remove(directoryPath, { recursive: true });
+    await rm(directoryPath, { recursive: true });
   }
 }
 
@@ -69,11 +69,11 @@ async function validateLayout(
   schemaName: string = CUE_SCHEMA_NAME
 ): Promise<void> {
   await withTemporaryDirectory(async (directoryPath: string): Promise<void> => {
-    const schemaPath = join(repositoryRootPath, LAYOUT_SCHEMA_FILE_NAME);
-    const specPath = join(directoryPath, "layout.json");
+    const schemaPath = nodePath.join(repositoryRootPath, LAYOUT_SCHEMA_FILE_NAME);
+    const specPath = nodePath.join(directoryPath, "layout.json");
     const cueArguments = ["vet", schemaPath, specPath, "-d", schemaName];
 
-    await Deno.writeTextFile(specPath, `${JSON.stringify(spec, null, 2)}\n`);
+    await writeFile(specPath, `${JSON.stringify(spec, null, 2)}\n`);
     try {
       await commandOutput("cue", cueArguments, repositoryRootPath);
     } catch (error: unknown) {
@@ -121,7 +121,7 @@ function snapshotFingerprint(snapshot: RepositorySnapshot): string {
 }
 
 const SNAPSHOT_FIELDS = ["enumerationSha256", "layoutSha256", "head", "indexTree"] as const;
-const TOOL_COMMANDS = ["cue", "deno", "git"] as const;
+const TOOL_COMMANDS = ["cue", "bun", "git"] as const;
 const TOOL_IDENTITY_FIELDS = ["executable", "version", "sha256"] as const;
 
 function changedSnapshotComponents(
