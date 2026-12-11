@@ -8,27 +8,6 @@ import fs from "node:fs";
  *   writeFileSync(file: string, contents: string): void,
  * }} FileSystem
  * @typedef {{ readonly env: Readonly<Record<string, string | undefined>> }} NodeProcess
- * @typedef {{
- *   cleanupIsAbsolute: string,
- *   cleanupJoin: string,
- *   cleanupLstat: string,
- *   cleanupPath: string,
- *   cleanupRelative: string,
- *   cleanupResolve: string,
- *   configDirectoryName: string,
- *   configLstat: string,
- *   configMkdir: string,
- *   configParameter: string,
- *   configReadFile: string,
- *   configWriteFile: string,
- *   formatBackupTimestamp: string,
- *   managedAgentNames: string,
- *   managedConfigParameter: string,
- *   maybeLstat: string,
- *   nodeErrorCode: string,
- *   safetyJoin: string,
- *   safetyResolve: string,
- * }} CleanupRuntimeBindings
  */
 
 /** @type {FileSystem} */
@@ -75,138 +54,11 @@ function replaceExactly(file, source, before, after) {
 
 /**
  * @param {string} file
- * @param {string} source
- * @param {RegExp} pattern
- * @returns {Readonly<Record<string, string>>}
- */
-function matchRuntimeGroups(file, source, pattern) {
-  const matches = [...source.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))];
-  if (matches.length !== 1 || matches[0]?.groups === undefined) {
-    throw new Error(`${file}: expected one runtime structure, found ${matches.length}`);
-  }
-  return matches[0].groups;
-}
-
-/**
- * @param {Readonly<Record<string, string>>} groups
- * @param {string} name
+ * @param {string} initialSource
  * @returns {string}
  */
-function runtimeGroup(groups, name) {
-  return groups[name];
-}
-
-/**
- * Resolve Bun-generated aliases from source markers and function structure.
- * @param {string} file
- * @param {string} source
- * @returns {CleanupRuntimeBindings}
- */
-function cleanupRuntimeBindings(file, source) {
-  const identifier = String.raw`[A-Za-z_$][A-Za-z0-9_$]*`;
-  const cleanupImports = matchRuntimeGroups(
-    file,
-    source,
-    new RegExp(
-      String.raw`^// packages/omo-codex/src/install/codex-cleanup\.ts\r?\nimport \{ lstat as (?<cleanupLstat>${identifier}),[^\r\n]* \} from "node:fs/promises";\r?\nimport \{[^\r\n]*\} from "node:os";\r?\nimport \{ isAbsolute as (?<cleanupIsAbsolute>${identifier}), join as (?<cleanupJoin>${identifier}), relative as (?<cleanupRelative>${identifier}), resolve as (?<cleanupResolve>${identifier}) \} from "node:path";`,
-      "mu"
-    )
-  );
-  const configImports = matchRuntimeGroups(
-    file,
-    source,
-    new RegExp(
-      String.raw`^// packages/omo-codex/src/install/codex-cleanup-config\.ts\r?\nimport \{ lstat as (?<configLstat>${identifier}), mkdir as (?<configMkdir>${identifier}), readFile as (?<configReadFile>${identifier}), writeFile as (?<configWriteFile>${identifier}) \} from "node:fs/promises";\r?\nimport \{ dirname as (?<configDirectoryName>${identifier}) \} from "node:path";`,
-      "mu"
-    )
-  );
-  const safetyImports = matchRuntimeGroups(
-    file,
-    source,
-    new RegExp(
-      String.raw`^// packages/omo-codex/src/install/codex-cleanup-safety\.ts\r?\nimport \{ dirname as ${identifier}, isAbsolute as ${identifier}, join as (?<safetyJoin>${identifier}), relative as ${identifier}, resolve as (?<safetyResolve>${identifier}) \} from "node:path";`,
-      "mu"
-    )
-  );
-  const configFunction = matchRuntimeGroups(
-    file,
-    source,
-    new RegExp(
-      String.raw`^function cleanupCodexLightConfigText\((?<configParameter>${identifier})\) \{`,
-      "mu"
-    )
-  );
-  const managedFunction = matchRuntimeGroups(
-    file,
-    source,
-    new RegExp(
-      String.raw`^function removeManagedAgentBlocks\((?<managedConfigParameter>${identifier})\) \{\r?\n  const managedAgentNames = new Set\((?<managedAgentNames>${identifier})\);`,
-      "mu"
-    )
-  );
-  const helperFunctions = matchRuntimeGroups(
-    file,
-    source,
-    /^function (?<formatBackupTimestamp>formatBackupTimestamp[0-9]*)\([^\r\n]*\) \{[\s\S]*?^async function configExists\([^\r\n]*\) \{[\s\S]*?^[ \t]+if \((?<nodeErrorCode>nodeErrorCode[0-9]*)\([^\r\n]*\) === "ENOENT"\)[\s\S]*?^async function (?<maybeLstat>maybeLstat[0-9]*)\(/mu
-  );
-  const cleanupFunctions = matchRuntimeGroups(
-    file,
-    source,
-    new RegExp(
-      String.raw`^async function removeManagedPathBestEffort\((?<cleanupPath>${identifier}), seams\) \{`,
-      "mu"
-    )
-  );
-
-  return {
-    cleanupIsAbsolute: runtimeGroup(cleanupImports, "cleanupIsAbsolute"),
-    cleanupJoin: runtimeGroup(cleanupImports, "cleanupJoin"),
-    cleanupLstat: runtimeGroup(cleanupImports, "cleanupLstat"),
-    cleanupPath: runtimeGroup(cleanupFunctions, "cleanupPath"),
-    cleanupRelative: runtimeGroup(cleanupImports, "cleanupRelative"),
-    cleanupResolve: runtimeGroup(cleanupImports, "cleanupResolve"),
-    configDirectoryName: runtimeGroup(configImports, "configDirectoryName"),
-    configLstat: runtimeGroup(configImports, "configLstat"),
-    configMkdir: runtimeGroup(configImports, "configMkdir"),
-    configParameter: runtimeGroup(configFunction, "configParameter"),
-    configReadFile: runtimeGroup(configImports, "configReadFile"),
-    configWriteFile: runtimeGroup(configImports, "configWriteFile"),
-    formatBackupTimestamp: runtimeGroup(helperFunctions, "formatBackupTimestamp"),
-    managedAgentNames: runtimeGroup(managedFunction, "managedAgentNames"),
-    managedConfigParameter: runtimeGroup(managedFunction, "managedConfigParameter"),
-    maybeLstat: runtimeGroup(helperFunctions, "maybeLstat"),
-    nodeErrorCode: runtimeGroup(helperFunctions, "nodeErrorCode"),
-    safetyJoin: runtimeGroup(safetyImports, "safetyJoin"),
-    safetyResolve: runtimeGroup(safetyImports, "safetyResolve")
-  };
-}
-
-/**
- * @param {string} file
- * @param {string} source
- * @param {string} start
- * @param {string} end
- * @param {string} replacement
- * @returns {string}
- */
-function replaceRange(file, source, start, end, replacement) {
-  const startIndex = source.indexOf(start);
-  const endIndex = source.indexOf(end, startIndex + start.length);
-  if (startIndex === -1 || endIndex === -1) {
-    throw new Error(`${file}: expected runtime range is missing`);
-  }
-  if (source.includes(start, startIndex + start.length)) {
-    throw new Error(`${file}: expected one runtime range, found multiple`);
-  }
-  return `${source.slice(0, startIndex)}${replacement}${source.slice(endIndex)}`;
-}
-
-/**
- * @param {string} file
- * @returns {void}
- */
-function hardenAtomicConfigWriter(file) {
-  let source = nodeFs.readFileSync(file, "utf8");
+function hardenAtomicConfigWriter(file, initialSource) {
+  let source = initialSource;
   const start = source.indexOf("async function writeFileAtomic(targetPath, data) {");
   const end = source.indexOf("async function renameWithRetry", start);
   if (start === -1 || end === -1) {
@@ -283,269 +135,198 @@ function hardenAtomicConfigWriter(file) {
     const lineStart = installerStart + codexHomeLine.index;
     source = `${source.slice(0, lineStart)}${guard}${source.slice(lineStart + codexHomeLine[0].length)}`;
   }
-  nodeFs.writeFileSync(file, source);
-}
-
-/**
- * @param {string} file
- * @param {string} initialSource
- * @param {CleanupRuntimeBindings} bindings
- * @returns {string}
- */
-function hardenCleanupConfig(file, initialSource, bindings) {
-  let source = initialSource;
-  source = replaceExactly(
-    file,
-    source,
-    `import { lstat as ${bindings.configLstat}, mkdir as ${bindings.configMkdir}, readFile as ${bindings.configReadFile}, writeFile as ${bindings.configWriteFile} } from "node:fs/promises";`,
-    `import { constants as codexConfigFsConstants } from "node:fs";\nimport { lstat as ${bindings.configLstat}, mkdir as ${bindings.configMkdir}, open as openCodexConfig, rename as renameCodexConfig, unlink as unlinkCodexConfig, writeFile as ${bindings.configWriteFile} } from "node:fs/promises";`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `    nextConfig = removeTomlSections2(nextConfig, (header) => header === \`marketplaces.\${marketplace}\`);\n`,
-    ""
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `  return pluginKey !== null && pluginKey.endsWith(\`@\${marketplace}\`);`,
-    `  return pluginKey === \`omo@\${marketplace}\`;`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `  return hookKey.slice(0, separator).endsWith(\`@\${marketplace}\`);`,
-    `  return hookKey.slice(0, separator) === \`omo@\${marketplace}\`;`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `function cleanupCodexLightConfigText(${bindings.configParameter}) {`,
-    `function cleanupCodexLightConfigText(${bindings.configParameter}, managedAgentPaths = []) {`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    "  nextConfig = removeManagedAgentBlocks(nextConfig);",
-    "  nextConfig = removeManagedAgentBlocks(nextConfig, managedAgentPaths);"
-  );
-  source = replaceRange(
-    file,
-    source,
-    "async function cleanupCodexConfig(configPath, now) {",
-    "function removeManagedAgentBlocks",
-    `async function readRegularCodexConfig(configPath, codexHome) {
-  const pathValidation = await validateManagedPathComponents(codexHome, configPath);
-  if (pathValidation !== null)
-    throw new Error(\`Refusing unsafe Codex config path: \${pathValidation.reason}\`);
-  let entryStats;
-  try {
-    entryStats = await ${bindings.configLstat}(configPath);
-  } catch (error) {
-    if (${bindings.nodeErrorCode}(error) === "ENOENT")
-      return null;
-    throw error;
-  }
-  if (entryStats.isSymbolicLink() || !entryStats.isFile())
-    throw new Error(\`Refusing non-regular Codex config: \${configPath}\`);
-  const handle = await openCodexConfig(configPath, codexConfigFsConstants.O_RDONLY | codexConfigFsConstants.O_NOFOLLOW);
-  try {
-    const openedStats = await handle.stat();
-    if (!openedStats.isFile())
-      throw new Error(\`Refusing non-regular Codex config: \${configPath}\`);
-    return await handle.readFile({ encoding: "utf8" });
-  } finally {
-    await handle.close();
-  }
-}
-async function cleanupCodexConfig(configPath, codexHome, now, managedAgentPaths) {
-  const original = await readRegularCodexConfig(configPath, codexHome);
-  if (original === null)
-    return { changed: false };
-  const agentsDir = ${bindings.cleanupJoin}(codexHome, "agents");
-  const safeManagedAgentPaths = managedAgentPaths.filter((path7) => isSafeManagedAgentPath(agentsDir, path7));
-  const next = cleanupCodexLightConfigText(original, safeManagedAgentPaths);
-  if (next === original)
-    return { changed: false };
-  const backupPath = \`\${configPath}.backup-\${${bindings.formatBackupTimestamp}(now?.() ?? new Date)}\`;
-  const temporaryPath = \`\${configPath}.tmp-\${process.pid}-\${Date.now()}\`;
-  await ${bindings.configMkdir}(${bindings.configDirectoryName}(configPath), { recursive: true });
-  await ${bindings.configWriteFile}(backupPath, original, { flag: "wx", mode: 0o600 });
-  await ${bindings.configWriteFile}(temporaryPath, \`\${next.trimEnd()}\\n\`, { flag: "wx", mode: 0o600 });
-  try {
-    await renameCodexConfig(temporaryPath, configPath);
-  } catch (error) {
-    await unlinkCodexConfig(temporaryPath).catch(() => {});
-    throw error;
-  }
-  return { changed: true, backupPath };
-}
-`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    "  const configCleanup = await cleanupCodexConfig(configPath, input.now);",
-    "  const configCleanup = await cleanupCodexConfig(configPath, codexHome, input.now, agentPaths);"
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `function removeManagedAgentBlocks(${bindings.managedConfigParameter}) {\n  const managedAgentNames = new Set(${bindings.managedAgentNames});`,
-    `function removeManagedAgentBlocks(${bindings.managedConfigParameter}, managedAgentPaths) {
-  const manifestAgentNames = managedAgentPaths.map((path7) => path7.split(/[\\\\/]/).pop()).filter((fileName) => fileName?.endsWith(".toml")).map((fileName) => fileName.slice(0, -".toml".length));
-  const managedAgentNames = new Set([...${bindings.managedAgentNames}, ...manifestAgentNames]);`
-  );
   return source;
 }
 
 /**
+ * Patch a single top-level function in the published bundle. Scope each
+ * change to its caller so unrelated imports and bundler aliases can move.
  * @param {string} file
- * @param {string} initialSource
- * @param {CleanupRuntimeBindings} bindings
+ * @param {string} source
+ * @param {string} name
+ * @param {(body: string) => string} transform
  * @returns {string}
  */
-function hardenCleanupStatePaths(file, initialSource, bindings) {
-  let source = initialSource;
-  source = source.replaceAll(
-    `${bindings.safetyResolve}(${bindings.safetyJoin}(codexHome, "plugins", "cache", "sisyphuslabs"))`,
-    `${bindings.safetyResolve}(${bindings.safetyJoin}(codexHome, "plugins", "cache", "sisyphuslabs", "omo"))`
-  );
-  source = source.replaceAll(
-    `${bindings.safetyResolve}(${bindings.safetyJoin}(codexHome, ".tmp", "marketplaces", "sisyphuslabs"))`,
-    `${bindings.safetyResolve}(${bindings.safetyJoin}(codexHome, ".tmp", "marketplaces", "sisyphuslabs", "plugins", "omo"))`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `    ${bindings.cleanupJoin}(codexHome, "plugins", "cache", "sisyphuslabs"),\n    ${bindings.cleanupJoin}(codexHome, ".tmp", "marketplaces", "sisyphuslabs"),`,
-    `    ${bindings.cleanupJoin}(codexHome, "plugins", "cache", "sisyphuslabs", "omo"),\n    ${bindings.cleanupJoin}(codexHome, ".tmp", "marketplaces", "sisyphuslabs", "plugins", "omo"),`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `async function removeManagedPathBestEffort(${bindings.cleanupPath}, seams) {`,
-    `async function validateManagedPathComponents(codexHome, target) {
-  const root = ${bindings.cleanupResolve}(codexHome);
-  const absoluteTarget = ${bindings.cleanupResolve}(target);
-  const relativePath = ${bindings.cleanupRelative}(root, absoluteTarget);
-  if (relativePath.startsWith("..") || ${bindings.cleanupIsAbsolute}(relativePath))
-    return skipped(target, "outside managed Codex cleanup scope");
-  const segments = relativePath.length === 0 ? [] : relativePath.split(/[\\\\/]/);
-  let current = root;
-  for (const segment of ["", ...segments]) {
-    if (segment.length > 0)
-      current = ${bindings.cleanupJoin}(current, segment);
-    const stats = await ${bindings.maybeLstat}(current);
-    if (stats === null)
-      return null;
-    if (stats.isSymbolicLink())
-      return skipped(target, \`symbolic link in managed Codex cleanup path: \${current}\`);
-    if (current !== absoluteTarget && !stats.isDirectory())
-      return skipped(target, \`non-directory in managed Codex cleanup path: \${current}\`);
+function patchFunction(file, source, name, transform) {
+  const marker = new RegExp(`^(?:async )?function ${name}\\(`, "gmu");
+  const matches = [...source.matchAll(marker)];
+  const start = matches[0]?.index;
+  if (matches.length !== 1 || start === undefined) {
+    throw new Error(`${file}: expected a unique ${name}, found ${matches.length}`);
   }
-  return null;
+  const end = source.indexOf("\n}", start);
+  if (end === -1) {
+    throw new Error(`${file}: missing end of ${name}`);
+  }
+  const body = source.slice(start, end + 2);
+  return source.slice(0, start) + transform(body) + source.slice(end + 2);
 }
-async function removeManagedPathBestEffort(${bindings.cleanupPath}, seams) {`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `  const removedOnFirstAttempt = await attemptRemove(${bindings.cleanupPath});\n  await seams.afterFirstAttempt?.();\n  const removedOnRetry = await attemptRemove(${bindings.cleanupPath});`,
-    `  const onDiskSkip = await validateManagedPathComponents(seams.codexHome, ${bindings.cleanupPath});
-  if (onDiskSkip !== null) {
-    seams.onSkip?.(onDiskSkip);
-    return false;
+
+/**
+ * @param {string} file
+ * @param {string} source
+ * @param {RegExp} pattern
+ * @param {string} replacement
+ * @returns {string}
+ */
+function replacePattern(file, source, pattern, replacement) {
+  const matches = [...source.matchAll(pattern)];
+  if (matches.length !== 1) {
+    throw new Error(`${file}: expected one match for ${pattern.source}, found ${matches.length}`);
   }
-  const removedOnFirstAttempt = await attemptRemove(${bindings.cleanupPath}, seams.codexHome);
-  await seams.afterFirstAttempt?.();
-  const removedOnRetry = await attemptRemove(${bindings.cleanupPath}, seams.codexHome);`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `async function attemptRemove(${bindings.cleanupPath}) {\n  try {\n    if (await ${bindings.cleanupLstat}(${bindings.cleanupPath}).catch(() => null) === null)\n      return false;`,
-    `async function attemptRemove(${bindings.cleanupPath}, codexHome) {
-  try {
-    if (await validateManagedPathComponents(codexHome, ${bindings.cleanupPath}) !== null)
-      return false;
-    if (await ${bindings.cleanupLstat}(${bindings.cleanupPath}).catch(() => null) === null)
-      return false;`
-  );
-  return source;
+  return source.replaceAll(pattern, replacement);
 }
 
 /**
  * @param {string} file
  * @param {string} initialSource
- * @param {CleanupRuntimeBindings} bindings
  * @returns {string}
  */
-function hardenCleanupAgentPaths(file, initialSource, bindings) {
-  let source = initialSource;
+function hardenCleanupConfig(file, initialSource) {
+  let source = patchFunction(file, initialSource, "cleanupCodexLightConfigText", (body) => {
+    const scoped = replacePattern(
+      file,
+      body,
+      /^ {4}nextConfig = \w+\(nextConfig, \(header\) => header === `marketplaces\.\$\{marketplace\}`\);\n/gmu,
+      ""
+    );
+    return replaceExactly(
+      file,
+      replaceExactly(
+        file,
+        scoped,
+        "cleanupCodexLightConfigText(config)",
+        "cleanupCodexLightConfigText(config, managedAgentNames)"
+      ),
+      "removeManagedAgentBlocks(nextConfig)",
+      "removeManagedAgentBlocks(nextConfig, managedAgentNames)"
+    );
+  });
   source = replaceExactly(
     file,
     source,
-    "  if (await exists6(versionRoot)) {",
-    "  if (await validateManagedPathComponents(codexHome, versionRoot) === null && await exists6(versionRoot)) {"
+    `return pluginKey !== null && pluginKey.endsWith(\`@\${marketplace}\`);`,
+    `return pluginKey === \`omo@\${marketplace}\`;`
   );
   source = replaceExactly(
     file,
     source,
-    `    for (const ${bindings.cleanupPath} of await readInstalledAgentManifest(manifestPath)) {`,
-    `    for (const ${bindings.cleanupPath} of await readInstalledAgentManifest(manifestPath, codexHome)) {`
+    `return hookKey.slice(0, separator).endsWith(\`@\${marketplace}\`);`,
+    `return hookKey.slice(0, separator) === \`omo@\${marketplace}\`;`
   );
-  source = replaceRange(
-    file,
-    source,
-    "async function readManagedAgentPathsFromConfig(codexHome, configPath) {",
-    "async function readInstalledAgentManifest",
-    `async function readManagedAgentPathsFromConfig(codexHome, configPath) {
-  const config = await readRegularCodexConfig(configPath, codexHome);
-  if (config === null)
-    return [];
-  return ${bindings.managedAgentNames}.filter((agentName) => config.includes(\`config_file = \${JSON.stringify(\`./agents/\${agentName}.toml\`)}\`)).map((agentName) => ${bindings.cleanupJoin}(codexHome, "agents", \`\${agentName}.toml\`));
-}
-`
-  );
-  source = replaceExactly(
-    file,
-    source,
-    "async function readInstalledAgentManifest(manifestPath) {\n  if (!await exists6(manifestPath))",
-    "async function readInstalledAgentManifest(manifestPath, codexHome) {\n  if (await validateManagedPathComponents(codexHome, manifestPath) !== null || !await exists6(manifestPath))"
-  );
-  source = replaceExactly(
-    file,
-    source,
-    `    const entryStat = await ${bindings.maybeLstat}(${bindings.cleanupPath});`,
-    `    const pathValidation = await validateManagedPathComponents(codexHome, ${bindings.cleanupPath});
-    if (pathValidation !== null) {
-      skipped2.push(${bindings.cleanupPath});
-      continue;
+  source = patchFunction(file, source, "removeManagedAgentBlocks", (body) => {
+    const scoped = replacePattern(
+      file,
+      body,
+      /removeManagedAgentBlocks\(config\) \{\n {2}const managedAgentNames = new Set\(\w+\);/gu,
+      "removeManagedAgentBlocks(config, managedAgentNames) {"
+    );
+    return replaceExactly(
+      file,
+      scoped,
+      `return !section.text.includes(\`config_file = \${JSON.stringify(\`./agents/\${agentName}.toml\`)}\`);`,
+      `return !section.text.split("\\n").some(line => line.trim() === \`config_file = \${JSON.stringify(\`./agents/\${agentName}.toml\`)}\`);`
+    );
+  });
+  source = patchFunction(file, source, "cleanupCodexConfig", (body) => {
+    const timestamp = /\b(?<format>formatBackupTimestamp\d*)\(now\?\.\(\) \?\? new Date\b/u.exec(
+      body
+    )?.groups?.format;
+    if (timestamp === undefined) {
+      throw new Error(`${file}: missing backup timestamp formatter`);
     }
-    const entryStat = await ${bindings.maybeLstat}(${bindings.cleanupPath});`
-  );
-  source = replaceExactly(
+    return `function cleanupCodexConfig(codexHome, configPath, now, agents) {
+  const names = new Set([...agents.keys()].map(file => nixFiles.agentName(file)));
+  return nixFiles.cleanupConfig(codexHome, configPath,
+    original => cleanupCodexLightConfigText(original, names), () => ${timestamp}(now?.() ?? new Date()));
+}`;
+  });
+  return replaceExactly(
     file,
     source,
-    `  return ${bindings.managedAgentNames}.some((agentName) => fileName === \`\${agentName}.toml\`);`,
-    '  return relativePath === fileName && fileName.endsWith(".toml");'
+    "await cleanupCodexConfig(configPath, input.now)",
+    "cleanupCodexConfig(codexHome, configPath, input.now, agentPaths)"
   );
-  return source;
 }
 
 /**
  * @param {string} file
- * @returns {void}
+ * @param {string} source
+ * @returns {string}
  */
-function hardenCleanup(file) {
-  let source = nodeFs.readFileSync(file, "utf8");
-  const bindings = cleanupRuntimeBindings(file, source);
-  source = hardenCleanupConfig(file, source, bindings);
-  source = hardenCleanupStatePaths(file, source, bindings);
-  source = hardenCleanupAgentPaths(file, source, bindings);
-  nodeFs.writeFileSync(file, source);
+function scopeMarketplace(file, source) {
+  const scoped = replaceExactly(
+    file,
+    source,
+    '(codexHome, "plugins", "cache", "sisyphuslabs")',
+    '(codexHome, "plugins", "cache", "sisyphuslabs", "omo")'
+  );
+  return replaceExactly(
+    file,
+    scoped,
+    '(codexHome, ".tmp", "marketplaces", "sisyphuslabs")',
+    '(codexHome, ".tmp", "marketplaces", "sisyphuslabs", "plugins", "omo")'
+  );
+}
+
+/**
+ * @param {string} file
+ * @param {string} initialSource
+ * @returns {string}
+ */
+function hardenCleanup(file, initialSource) {
+  let source = hardenCleanupConfig(file, initialSource);
+  for (const name of ["validateManagedCleanupTarget", "managedGlobalStatePaths"]) {
+    source = patchFunction(file, source, name, (body) => scopeMarketplace(file, body));
+  }
+  source = patchFunction(file, source, "removeManagedPathBestEffort", (body) => {
+    const guarded = replacePattern(
+      file,
+      body,
+      /const skip = validateManagedCleanupTarget\(\{ codexHome: seams\.codexHome, (?<target>\w+) \}\);/gu,
+      'const skip = validateManagedCleanupTarget({ codexHome: seams.codexHome, $<target> }) ?? (nixFiles.safePath(seams.codexHome, $<target>) ? null : skipped($<target>, "unsafe cleanup path"));'
+    );
+    return replacePattern(
+      file,
+      guarded,
+      /const removedOnRetry = await attemptRemove\((?<target>\w+)\);/gu,
+      "const removedOnRetry = nixFiles.safePath(seams.codexHome, $<target>) && await attemptRemove($<target>);"
+    );
+  });
+  source = patchFunction(file, source, "collectInstalledAgentPaths", (body) => {
+    const scoped = replacePattern(
+      file,
+      body,
+      /if \(await (?<target>\w+)\(versionRoot\)\)/gu,
+      "if (nixFiles.safePath(codexHome, versionRoot) && await $<target>(versionRoot))"
+    );
+    return replacePattern(
+      file,
+      scoped,
+      / {2}const paths = new Set[\s\S]+$/gu,
+      `  const owned = new Map();
+  for (const manifest of manifestPaths) {
+    for (const [file, hash] of nixFiles.ownedAgents(codexHome, manifest))
+      owned.set(file, hash);
+  }
+  return owned;
+}`
+    );
+  });
+  for (const name of [
+    "readManagedAgentPathsFromConfig",
+    "readInstalledAgentManifest",
+    "isSafeManagedAgentPath",
+    "removeManifestListedAgentLinks"
+  ]) {
+    source = patchFunction(file, source, name, () => "");
+  }
+  return replaceExactly(
+    file,
+    source,
+    "await removeManifestListedAgentLinks(codexHome, agentPaths)",
+    "nixFiles.removeOwnedAgents(codexHome, agentPaths)"
+  );
 }
 
 /** @type {unknown} */
@@ -558,12 +339,33 @@ if (packageRoot === undefined || packageRoot.length === 0) {
   throw new Error("missing LAZYCODEX_PACKAGE_ROOT");
 }
 
-for (const file of [
+const managedFiles = processCandidate.env.LAZYCODEX_MANAGED_FILES;
+if (typeof managedFiles !== "string" || managedFiles.length === 0) {
+  throw new Error("missing managed files module");
+}
+
+for (const bundle of [
   "dist/cli-node/index.js",
   "dist/cli/index.js",
   "packages/omo-codex/scripts/install-dist/install-local.mjs",
   "packages/omo-codex/plugin/components/bootstrap/dist/cli.js"
 ]) {
-  hardenAtomicConfigWriter(joinPath(packageRoot, file));
+  const file = joinPath(packageRoot, bundle);
+  const original = nodeFs.readFileSync(file, "utf8");
+  let source = hardenAtomicConfigWriter(file, original);
+  source = patchFunction(file, source, "writeManifest", (body) =>
+    replaceExactly(
+      file,
+      body,
+      "const payload = { agents: [...agentPaths].sort() };",
+      "const payload = { agents: [...agentPaths].sort(), nixAgentHashes: nixFiles.agentHashes(agentPaths) };"
+    )
+  );
+  if (bundle.startsWith("dist/")) {
+    source = hardenCleanup(file, source);
+  }
+  nodeFs.writeFileSync(
+    file,
+    `${source}\nimport * as nixFiles from ${JSON.stringify(managedFiles)};\n`
+  );
 }
-hardenCleanup(joinPath(packageRoot, "dist/cli-node/index.js"));
