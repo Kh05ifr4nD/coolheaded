@@ -1,12 +1,12 @@
 import type { HttpClient, HttpRequest, HttpResponse } from "coolheaded/core/httpClient.ts";
 import { assertEquals, assertStrictEquals } from "coolheadedTestSupport/assert.ts";
 import { httpStatusError, httpTransportError } from "coolheaded/core/fetchHttpClient.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
 import { Effect } from "effect";
 import { checksumManifestUpdateProgram } from "coolheaded/update/checksumManifest.ts";
-import { makeTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
+import { readFile } from "node:fs/promises";
 import { strictHttpClient } from "coolheadedTestSupport/httpClient.ts";
 import { test } from "bun:test";
+import { withTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
 
 const VERSION = "1.2.3";
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -92,24 +92,10 @@ function program(
   });
 }
 
-async function withPin(
-  initial: Readonly<Iterable<number>>,
-  operation: (pinFilePath: string) => Promise<void>
-): Promise<void> {
-  const pinFilePath = await makeTemporaryFile();
-  const initialBytes = Uint8Array.from(initial);
-  await writeFile(pinFilePath, initialBytes);
-  try {
-    await operation(pinFilePath);
-  } finally {
-    await rm(pinFilePath);
-  }
-}
-
 test("checksum manifest update writes fictional assets into a package hash pin", async (): Promise<void> => {
   const encoder = new globalThis.TextEncoder();
   const initial = encoder.encode('{"version":"0.0.0"}\n');
-  await withPin(initial, async (pinFilePath: string): Promise<void> => {
+  await withTemporaryFile(initial, async (pinFilePath: string): Promise<void> => {
     const manifestBody = [...manifestBytes()];
     const assetThreeBody = [...encoder.encode("asset-three")];
     const http = strictHttpClient([
@@ -149,7 +135,7 @@ test("checksum manifest update writes fictional assets into a package hash pin",
 });
 
 test("checksum manifest update preserves pin after HTTP status failure", async (): Promise<void> => {
-  await withPin(PIN_SENTINEL, async (pinFilePath: string): Promise<void> => {
+  await withTemporaryFile(PIN_SENTINEL, async (pinFilePath: string): Promise<void> => {
     const manifestRequest = request(MANIFEST_URL);
     const failedResponse = response(MANIFEST_URL, [], SERVICE_UNAVAILABLE_STATUS);
     const error = httpStatusError(manifestRequest, failedResponse);
@@ -170,7 +156,7 @@ test("checksum manifest update preserves pin after HTTP status failure", async (
 });
 
 test("checksum manifest update preserves pin after HTTP transport failure", async (): Promise<void> => {
-  await withPin(PIN_SENTINEL, async (pinFilePath: string): Promise<void> => {
+  await withTemporaryFile(PIN_SENTINEL, async (pinFilePath: string): Promise<void> => {
     const manifestRequest = request(MANIFEST_URL);
     const cause = new Error("network unavailable");
     const error = httpTransportError(manifestRequest, cause);

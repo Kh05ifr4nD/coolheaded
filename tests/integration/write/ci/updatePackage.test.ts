@@ -1,11 +1,10 @@
 import { UpdateError, requestedOrNewerPinVersion } from "coolheaded/core/updateScript.ts";
 import { assertInstanceOf, assertThrows } from "coolheadedTestSupport/assert.ts";
 import { describe, it } from "bun:test";
-import { rm, writeFile } from "node:fs/promises";
 import { Effect } from "effect";
 import { assertVersionAdvanced } from "coolheadedCi/update/run/package.ts";
 import { calendarVersionScheme } from "coolheaded/core/version.ts";
-import { makeTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
+import { withTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
 
 describe("package update version gate", (): void => {
   it("accepts a release after its prerelease", (): void => {
@@ -92,40 +91,38 @@ describe("requested pin version validation", (): void => {
   });
 
   it("rejects a malformed current pin version", async (): Promise<void> => {
-    const pinPath = await makeTemporaryFile();
-    try {
-      await writeFile(pinPath, JSON.stringify({ version: "1.0.0-" }));
-      const error = await Effect.runPromise(
-        Effect.flip(
-          requestedOrNewerPinVersion(
-            [],
-            (): Effect.Effect<string> => Effect.succeed("1.0.0"),
-            pinPath
+    await withTemporaryFile(
+      JSON.stringify({ version: "1.0.0-" }),
+      async (pinPath): Promise<void> => {
+        const error = await Effect.runPromise(
+          Effect.flip(
+            requestedOrNewerPinVersion(
+              [],
+              (): Effect.Effect<string> => Effect.succeed("1.0.0"),
+              pinPath
+            )
           )
-        )
-      );
-      assertInstanceOf(error, UpdateError);
-    } finally {
-      await rm(pinPath);
-    }
+        );
+        assertInstanceOf(error, UpdateError);
+      }
+    );
   });
 
   it("rejects a malformed fetched candidate", async (): Promise<void> => {
-    const pinPath = await makeTemporaryFile();
-    try {
-      await writeFile(pinPath, JSON.stringify({ version: "1.0.0" }));
-      const error = await Effect.runPromise(
-        Effect.flip(
-          requestedOrNewerPinVersion(
-            [],
-            (): Effect.Effect<string> => Effect.succeed("1.0.0-"),
-            pinPath
+    await withTemporaryFile(
+      JSON.stringify({ version: "1.0.0" }),
+      async (pinPath): Promise<void> => {
+        const error = await Effect.runPromise(
+          Effect.flip(
+            requestedOrNewerPinVersion(
+              [],
+              (): Effect.Effect<string> => Effect.succeed("1.0.0-"),
+              pinPath
+            )
           )
-        )
-      );
-      assertInstanceOf(error, UpdateError);
-    } finally {
-      await rm(pinPath);
-    }
+        );
+        assertInstanceOf(error, UpdateError);
+      }
+    );
   });
 });

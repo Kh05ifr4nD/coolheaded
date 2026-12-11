@@ -8,14 +8,14 @@ import {
   npmPackageHashUpdateProgram,
   npmPlatformPackageHashUpdateProgram
 } from "coolheaded/npm/packageHash.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
 import { Effect } from "effect";
 import { InvalidPackageHashConfigError } from "coolheaded/pin/packageHashConfig.ts";
 import type { JsonResponse } from "coolheaded/core/httpClient.ts";
 import { SUPPORTED_SYSTEMS } from "coolheaded/system/target.ts";
 import { httpJsonError } from "coolheaded/core/fetchHttpClient.ts";
-import { makeTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
+import { readFile } from "node:fs/promises";
 import { strictJsonClient } from "coolheadedTestSupport/httpClient.ts";
+import { withTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
 
 const HTTP_OK = 200;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -52,23 +52,10 @@ function metadata(value: unknown): JsonResponse {
   };
 }
 
-async function withPinFile(
-  initial: string,
-  operation: (pinFilePath: string) => Promise<void>
-): Promise<void> {
-  const pinFilePath = await makeTemporaryFile();
-  await writeFile(pinFilePath, initial);
-  try {
-    await operation(pinFilePath);
-  } finally {
-    await rm(pinFilePath);
-  }
-}
-
 describe("npm package hash updates", (): void => {
   it("preserves latest JSON error identity and pin bytes", async (): Promise<void> => {
     const pinContents = '{\n  "version": "1.0.0"\n}\n';
-    await withPinFile(pinContents, async (pinFilePath: string): Promise<void> => {
+    await withTemporaryFile(pinContents, async (pinFilePath: string): Promise<void> => {
       const expected = metadata({});
       const error = httpJsonError(
         REQUEST,
@@ -99,7 +86,7 @@ describe("npm package hash updates", (): void => {
   });
 
   it("leaves same-package pin unchanged after malformed integrity", async (): Promise<void> => {
-    await withPinFile("sentinel", async (pinFilePath: string): Promise<void> => {
+    await withTemporaryFile("sentinel", async (pinFilePath: string): Promise<void> => {
       const strict = strictJsonClient([
         {
           effect: (): Effect.Effect<JsonResponse> =>
@@ -129,7 +116,7 @@ describe("npm package hash updates", (): void => {
   });
 
   it("leaves platform pin unchanged after malformed integrity", async (): Promise<void> => {
-    await withPinFile("sentinel", async (pinFilePath: string): Promise<void> => {
+    await withTemporaryFile("sentinel", async (pinFilePath: string): Promise<void> => {
       const strict = strictJsonClient([
         {
           effect: (): Effect.Effect<JsonResponse> =>
@@ -163,7 +150,7 @@ describe("npm package hash updates", (): void => {
   });
 
   it("writes same-hash npm package pins", async (): Promise<void> => {
-    await withPinFile("", async (pinFilePath: string): Promise<void> => {
+    await withTemporaryFile("", async (pinFilePath: string): Promise<void> => {
       const strict = strictJsonClient([
         {
           effect: (): Effect.Effect<JsonResponse> =>
@@ -197,7 +184,7 @@ describe("npm package hash updates", (): void => {
   });
 
   it("writes platform npm package pins", async (): Promise<void> => {
-    await withPinFile("", async (pinFilePath: string): Promise<void> => {
+    await withTemporaryFile("", async (pinFilePath: string): Promise<void> => {
       const strict = strictJsonClient([
         {
           effect: (): Effect.Effect<JsonResponse> =>

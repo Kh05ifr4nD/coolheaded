@@ -5,12 +5,12 @@ import {
   releaseHashUpdateProgram,
   releaseUrlsFromTargets
 } from "coolheaded/update/release.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
 import { Effect } from "effect";
 import { assertEquals } from "coolheadedTestSupport/assert.ts";
 import { calendarVersionScheme } from "coolheaded/core/version.ts";
-import { makeTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
+import { readFile } from "node:fs/promises";
 import { strictHttpClient } from "coolheadedTestSupport/httpClient.ts";
+import { withTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
 
 const HTTP_OK = 200;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -73,7 +73,6 @@ describe("release helpers", (): void => {
 
 describe("release hash updates", (): void => {
   it("writes release hash pins through the shared update program", async (): Promise<void> => {
-    const pinFilePath = await makeTemporaryFile();
     const urls = {
       "aarch64-darwin": "https://example.test/releases/v0.1.0/darwin_arm64.tar.gz",
       "aarch64-linux": "https://example.test/releases/v0.1.0/linux_arm64.tar.gz",
@@ -87,7 +86,7 @@ describe("release hash updates", (): void => {
     ];
     const strict = strictHttpClient(expectedRequests);
 
-    try {
+    await withTemporaryFile("", async (pinFilePath): Promise<void> => {
       const update = releaseHashUpdateProgram({
         args: ["0.1.0"],
         httpClient: strict.client,
@@ -109,13 +108,10 @@ describe("release hash updates", (): void => {
         version: "0.1.0"
       });
       strict.assertExhausted();
-    } finally {
-      await rm(pinFilePath);
-    }
+    });
   });
 
   it("hashes release response bodies directly for sha256Digest", async (): Promise<void> => {
-    const pinFilePath = await makeTemporaryFile();
     const urls = {
       "aarch64-darwin": "https://example.test/digest/darwin",
       "aarch64-linux": "https://example.test/digest/linux-arm64",
@@ -128,7 +124,7 @@ describe("release hash updates", (): void => {
       plan(urls["x86_64-linux"], emptyBody)
     ];
     const strict = strictHttpClient(expectedRequests);
-    try {
+    await withTemporaryFile("", async (pinFilePath): Promise<void> => {
       const update = releaseHashUpdateProgram({
         args: ["0.1.0"],
         httpClient: strict.client,
@@ -149,14 +145,10 @@ describe("release hash updates", (): void => {
         version: "0.1.0"
       });
       strict.assertExhausted();
-    } finally {
-      await rm(pinFilePath);
-    }
+    });
   });
 
   it("uses calendar version ordering for release updates", async (): Promise<void> => {
-    const pinFilePath = await makeTemporaryFile();
-    await writeFile(pinFilePath, '{ "version": "2024.01.02" }\n');
     const urls = {
       "aarch64-darwin": "https://example.test/calendar/darwin",
       "aarch64-linux": "https://example.test/calendar/linux-arm64",
@@ -169,7 +161,7 @@ describe("release hash updates", (): void => {
       plan(urls["x86_64-linux"], hashBody)
     ];
     const strict = strictHttpClient(expectedRequests);
-    try {
+    await withTemporaryFile('{ "version": "2024.01.02" }\n', async (pinFilePath): Promise<void> => {
       const update = releaseHashUpdateProgram({
         args: [],
         httpClient: strict.client,
@@ -187,8 +179,6 @@ describe("release hash updates", (): void => {
       }
       assertEquals(parsed.version, "2024.01.03");
       strict.assertExhausted();
-    } finally {
-      await rm(pinFilePath);
-    }
+    });
   });
 });

@@ -1,13 +1,21 @@
-import { open } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 
-async function makeTemporaryFile(): Promise<string> {
-  const temporaryPath = path.join(tmpdir(), `coolheaded-${randomUUID()}`);
-  const file = await open(temporaryPath, "wx");
-  await file.close();
-  return temporaryPath;
+async function withTemporaryFile(
+  initial: string | Readonly<Iterable<number>>,
+  operation: (file: string) => Promise<void>
+): Promise<void> {
+  const directory = await mkdtemp(path.join(tmpdir(), "coolheaded-"));
+  try {
+    const file = path.join(directory, "fixture");
+    await writeFile(file, typeof initial === "string" ? initial : Uint8Array.from(initial), {
+      flag: "wx"
+    });
+    await operation(file);
+  } finally {
+    await rm(directory, { recursive: true });
+  }
 }
 
-export { makeTemporaryFile };
+export { withTemporaryFile };

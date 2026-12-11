@@ -4,7 +4,6 @@ import {
 } from "coolheaded/update/checksumManifest.ts";
 import type { HttpRequest, HttpResponse } from "coolheaded/core/httpClient.ts";
 import { assertEquals, assertInstanceOf } from "coolheadedTestSupport/assert.ts";
-import { readFile, rm, writeFile } from "node:fs/promises";
 import {
   releaseHashConfig,
   releaseHashUpdateProgram,
@@ -12,9 +11,10 @@ import {
 } from "coolheaded/update/release.ts";
 import { Effect } from "effect";
 import { InvalidPackageHashConfigError } from "coolheaded/pin/packageHashConfig.ts";
-import { makeTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
+import { readFile } from "node:fs/promises";
 import { strictHttpClient } from "coolheadedTestSupport/httpClient.ts";
 import { test } from "bun:test";
+import { withTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
 
 const VERSION = "1.0.0";
 const HTTP_OK = 200;
@@ -43,16 +43,6 @@ function plan(
   return { effect: () => Effect.succeed(response), request };
 }
 
-async function withPin(operation: (path: string) => Promise<void>): Promise<void> {
-  const path = await makeTemporaryFile();
-  try {
-    await writeFile(path, INITIAL_PIN);
-    await operation(path);
-  } finally {
-    await rm(path);
-  }
-}
-
 for (const declaration of DECLARATIONS) {
   const systems = Object.keys(declaration);
   const platformPackageHashes = Object.fromEntries(systems.map((system) => [system, EMPTY_SRI]));
@@ -62,7 +52,7 @@ for (const declaration of DECLARATIONS) {
     const urls = releaseUrlsFromTargets(declaration, (asset) => `https://example.test/${asset}`);
     assertEquals(Object.keys(urls), systems);
     const http = strictHttpClient(Object.values(urls).map((url) => plan(url, [])));
-    await withPin(async (pinFilePath) => {
+    await withTemporaryFile(INITIAL_PIN, async (pinFilePath) => {
       await Effect.runPromise(
         releaseHashUpdateProgram({
           args: [VERSION],
@@ -87,7 +77,7 @@ for (const declaration of DECLARATIONS) {
       plan(MANIFEST_URL, [...new globalThis.TextEncoder().encode(manifest)]),
       ...Object.values(declaration).map((asset) => plan(`https://example.test/${asset}`, []))
     ]);
-    await withPin(async (pinFilePath) => {
+    await withTemporaryFile(INITIAL_PIN, async (pinFilePath) => {
       await Effect.runPromise(
         checksumManifestUpdateProgram({
           args: [VERSION],
@@ -117,7 +107,7 @@ test("release hash configuration rejects an empty platform declaration", async (
 
 test("manifest update preserves pin for an empty platform declaration", async () => {
   const http = strictHttpClient([plan(MANIFEST_URL, [])]);
-  await withPin(async (pinFilePath) => {
+  await withTemporaryFile(INITIAL_PIN, async (pinFilePath) => {
     const error = await Effect.runPromise(
       Effect.flip(
         checksumManifestUpdateProgram({
@@ -142,7 +132,7 @@ test("sparse manifest update preserves pin when declared asset is missing", asyn
   const http = strictHttpClient([
     plan(MANIFEST_URL, [...new globalThis.TextEncoder().encode(manifest)])
   ]);
-  await withPin(async (pinFilePath) => {
+  await withTemporaryFile(INITIAL_PIN, async (pinFilePath) => {
     const error = await Effect.runPromise(
       Effect.flip(
         checksumManifestUpdateProgram({
