@@ -165,7 +165,8 @@ function updateNpmTarballPackage(options: NpmTarballPackageUpdate): Effect.Effec
             prepareWorkspace: (workspacePath: string): Effect.Effect<void, Error> =>
               prepareNpmPackageLockWorkspace(options, repositoryRootPath, workspacePath, version),
             repositoryRootPath,
-            runner: options.runner
+            runner: options.runner,
+            systems: options.systems
           }),
           packageConfig: npmPackageHashConfig({
             jsonClient: options.jsonClient,

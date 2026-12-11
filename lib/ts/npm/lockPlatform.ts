@@ -1,10 +1,13 @@
-import { SYSTEM_TARGETS } from "coolheaded/system/target.ts";
+import { SUPPORTED_SYSTEMS, SYSTEM_TARGETS } from "coolheaded/system/target.ts";
+
+type SupportedSystem = (typeof SUPPORTED_SYSTEMS)[number];
 
 type JsonRecord = Readonly<Record<string, unknown>>;
 
 interface NpmPlatform {
   readonly cpu: string;
   readonly os: string;
+  readonly system: SupportedSystem;
 }
 
 const NODE_MODULES_SEGMENT = "node_modules/";
@@ -22,9 +25,9 @@ const RESOLVED_DEPENDENCY_FIELDS: readonly string[] = [
 ];
 
 const SUPPORTED_NPM_PLATFORMS: readonly NpmPlatform[] = SYSTEM_TARGETS.map(
-  ({ npmReleaseTarget }): NpmPlatform => {
+  ({ npmReleaseTarget, system }): NpmPlatform => {
     const [os = "", cpu = ""] = npmReleaseTarget.split("-");
-    return { cpu, os };
+    return { cpu, os, system };
   }
 );
 
@@ -52,17 +55,6 @@ function supportsPlatform(entry: JsonRecord, platform: NpmPlatform): boolean {
   );
 }
 
-function supportsAnyPlatform(entry: JsonRecord): boolean {
-  return SUPPORTED_NPM_PLATFORMS.some((platform: NpmPlatform): boolean =>
-    supportsPlatform(entry, platform)
-  );
-}
-
-function packageName(path: string): string {
-  const index = path.lastIndexOf(NODE_MODULES_SEGMENT);
-  return index === -1 ? path : path.slice(index + NODE_MODULES_SEGMENT.length);
-}
-
 function dependencyNames(entry: JsonRecord): readonly string[] {
   return DEPENDENCY_FIELDS.flatMap((field: string): readonly string[] => {
     const dependencies = entry[field];
@@ -70,55 +62,67 @@ function dependencyNames(entry: JsonRecord): readonly string[] {
   });
 }
 
-function reachableEntries(
-  entries: readonly (readonly [string, JsonRecord])[]
-): ReadonlyMap<string, JsonRecord> {
-  const referenced = new Set<string>();
-  let kept = new Map<string, JsonRecord>();
-  let previousSize = -1;
-  while (kept.size !== previousSize) {
-    previousSize = kept.size;
-    kept = new Map(
-      entries.filter(
-        ([path, entry]: readonly [string, JsonRecord]): boolean =>
-          path === "" || entry["inBundle"] === true || referenced.has(packageName(path))
-      )
-    );
-    for (const entry of kept.values()) {
-      for (const name of dependencyNames(entry)) {
-        referenced.add(name);
-      }
-    }
-  }
-  return kept;
-}
-
 function ancestorPaths(path: string): readonly string[] {
   const ancestors = [path];
   let current = path;
   while (current !== "") {
     const index = current.lastIndexOf(NODE_MODULES_SEGMENT);
-    const prefix = current.slice(0, index);
+    const prefix = index === -1 ? "" : current.slice(0, index);
     current = prefix.endsWith("/") ? prefix.slice(0, -1) : prefix;
     ancestors.push(current);
   }
   return ancestors;
 }
 
-function resolvableDependency(paths: readonly string[], path: string, name: string): boolean {
-  return ancestorPaths(path).some((base: string): boolean =>
-    paths.includes(`${base}${base === "" ? "" : "/"}${NODE_MODULES_SEGMENT}${name}`)
+function resolveDependency(
+  entries: Readonly<Pick<ReadonlyMap<string, JsonRecord>, "has">>,
+  path: string,
+  name: string
+): string | undefined {
+  return ancestorPaths(path)
+    .map((base: string): string => `${base}${base === "" ? "" : "/"}${NODE_MODULES_SEGMENT}${name}`)
+    .find((candidate: string): boolean => entries.has(candidate));
+}
+
+function reachableEntries(
+  entries: readonly (readonly [string, JsonRecord])[]
+): ReadonlyMap<string, JsonRecord> {
+  const available = new Map(entries);
+  const reachable = new Set<string>();
+  for (const [path, entry] of entries) {
+    if (path === "" || entry["inBundle"] === true) {
+      reachable.add(path);
+    }
+  }
+  for (const path of reachable) {
+    const entry = available.get(path);
+    if (entry !== undefined) {
+      for (const name of dependencyNames(entry)) {
+        const resolved = resolveDependency(available, path, name);
+        if (resolved !== undefined) {
+          reachable.add(resolved);
+        }
+      }
+    }
+  }
+  return new Map(
+    entries.filter(([path]: readonly [string, JsonRecord]): boolean => reachable.has(path))
   );
 }
 
-function supportedLockEntry(paths: readonly string[], path: string, entry: JsonRecord): JsonRecord {
+function supportedLockEntry(
+  entries: Readonly<Pick<ReadonlyMap<string, JsonRecord>, "has">>,
+  path: string,
+  entry: JsonRecord
+): JsonRecord {
   const result: Record<string, unknown> = { ...entry };
   for (const field of RESOLVED_DEPENDENCY_FIELDS) {
     const dependencies = entry[field];
     if (isRecord(dependencies)) {
       result[field] = Object.fromEntries(
-        Object.entries(dependencies).filter(([name]: readonly [string, unknown]): boolean =>
-          resolvableDependency(paths, path, name)
+        Object.entries(dependencies).filter(
+          ([name]: readonly [string, unknown]): boolean =>
+            resolveDependency(entries, path, name) !== undefined
         )
       );
     }
@@ -126,21 +130,31 @@ function supportedLockEntry(paths: readonly string[], path: string, entry: JsonR
   return result;
 }
 
-function supportedPackageLock(packageLockText: string): string {
+function supportedPackageLock(
+  packageLockText: string,
+  systems: readonly SupportedSystem[] = SUPPORTED_SYSTEMS
+): string {
   const packageLock: unknown = JSON.parse(packageLockText);
   if (!isRecord(packageLock) || !isRecord(packageLock["packages"])) {
     return packageLockText;
   }
+  const platforms = SUPPORTED_NPM_PLATFORMS.filter((target: NpmPlatform): boolean =>
+    systems.includes(target.system)
+  );
   const platformEntries = Object.entries(packageLock["packages"]).filter(
-    (pair: readonly [string, unknown]): pair is [string, JsonRecord] =>
-      isRecord(pair[1]) && supportsAnyPlatform(pair[1])
+    (pair: readonly [string, unknown]): pair is [string, JsonRecord] => {
+      const [, entry] = pair;
+      return (
+        isRecord(entry) &&
+        platforms.some((target: NpmPlatform): boolean => supportsPlatform(entry, target))
+      );
+    }
   );
   const kept = reachableEntries(platformEntries);
-  const keptPaths = [...kept.keys()];
   const packages = Object.fromEntries(
     [...kept].map(([path, entry]: readonly [string, JsonRecord]): readonly [string, JsonRecord] => [
       path,
-      supportedLockEntry(keptPaths, path, entry)
+      supportedLockEntry(kept, path, entry)
     ])
   );
   return `${JSON.stringify({ ...packageLock, packages }, undefined, 2)}\n`;
