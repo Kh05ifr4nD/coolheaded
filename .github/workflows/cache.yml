@@ -43,7 +43,7 @@ jobs:
         env:
           DISCOVER_MATRIX: ${{ steps.discover.outputs.matrix }}
         run: |
-          grouped="$(nix develop -c bun -e '
+          grouped="$(nix shell --inputs-from . nixpkgs#bun -c bun -e '
             const raw = JSON.parse(Bun.env["DISCOVER_MATRIX"] || "{\"include\":[]}");
             const bySystem = new Map();
             for (const entry of raw.include || []) {
