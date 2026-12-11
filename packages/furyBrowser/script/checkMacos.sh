@@ -29,10 +29,14 @@ evidence=$(cd "$2" && pwd -P)
 	fi
 	xcrun stapler validate "$app"
 
-	xcrun swift - "$app" "$evidence/fury-failure.png" <<'SWIFT'
+	xcrun swift - "$app" "$evidence/fury-failure.png" "$(dirname "$0")/../pin.json" <<'SWIFT'
 import AppKit
 import ApplicationServices
 import CoreGraphics
+
+struct Release: Decodable {
+    let version: String
+}
 
 struct AXNode {
     let element: AXUIElement
@@ -107,6 +111,11 @@ func checkWindow() async throws {
           let executable = bundle.executableURL?.resolvingSymlinksInPath(),
           let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
         throw Failure("Could not read Fury bundle metadata at \(url.path)")
+    }
+    let pin = URL(fileURLWithPath: CommandLine.arguments[3])
+    let release = try JSONDecoder().decode(Release.self, from: Data(contentsOf: pin))
+    guard version == release.version else {
+        throw Failure("Fury bundle version \(version) differs from pinned version \(release.version)")
     }
     print("version=\(version) bundle=\(id) executable=\(executable.path)")
     guard CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) != nil else {
