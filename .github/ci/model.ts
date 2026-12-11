@@ -1,9 +1,9 @@
 import type { VersionSchemeName } from "coolheaded/core/version.ts";
 
-const DENO_SNAPSHOT_CHECK = "denoDependencies";
+const BUN_SNAPSHOT_CHECK = "bunDependencies";
 
-type ActivatedCheckKind = "denoSnapshot" | "package";
-type UpdateLaneKind = "denoDependencies" | "flakeInput" | "package";
+type ActivatedCheckKind = "bunSnapshot" | "package";
+type UpdateLaneKind = "bunDependencies" | "flakeInput" | "package";
 
 interface ActivatedCheck {
   readonly kind: ActivatedCheckKind;
@@ -20,7 +20,7 @@ interface UpdateLane {
 }
 
 function activatedCheckKind(name: string): ActivatedCheckKind {
-  return name === DENO_SNAPSHOT_CHECK ? "denoSnapshot" : "package";
+  return name === BUN_SNAPSHOT_CHECK ? "bunSnapshot" : "package";
 }
 
 function activatedCheck(name: string, runner: string, system: string): ActivatedCheck {
@@ -32,5 +32,5 @@ function activatedCheck(name: string, runner: string, system: string): Activated
   };
 }
 
-export { DENO_SNAPSHOT_CHECK, activatedCheck, activatedCheckKind };
+export { BUN_SNAPSHOT_CHECK, activatedCheck, activatedCheckKind };
 export type { ActivatedCheck, ActivatedCheckKind, UpdateLane, UpdateLaneKind };

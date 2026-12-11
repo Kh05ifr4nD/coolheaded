@@ -56,10 +56,10 @@ async function ensureNixCacheInfo(s3: ReturnType<typeof createR2Client>): Promis
 }
 
 async function main(): Promise<void> {
-  const repoName = process.env.REPO_NAME?.trim() || "coolheaded";
+  const repoName = Bun.env["REPO_NAME"]?.trim() || "coolheaded";
   const system = requireEnv("TARGET_SYSTEM");
-  const activatedChecksRaw = process.env.ACTIVATED_CHECKS?.trim() || "";
-  const gitRev = process.env.GIT_REV?.trim() || process.env.GITHUB_SHA?.trim() || "unknown";
+  const activatedChecksRaw = Bun.env["ACTIVATED_CHECKS"]?.trim() || "";
+  const gitRev = Bun.env["GIT_REV"]?.trim() || Bun.env["GITHUB_SHA"]?.trim() || "unknown";
   const signingKey = requireEnv("NIX_SIGNING_PRIVATE_KEY");
   const r2Config = createR2ConfigFromEnv();
   const s3 = createR2Client(r2Config);

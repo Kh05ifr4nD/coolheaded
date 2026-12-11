@@ -38,13 +38,13 @@ jobs:
           CHECKS: ${{ inputs.checks }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_EVENT_BEFORE: ${{ github.event.before }}
-        run: nix develop -c deno run --allow-env --allow-read --allow-run --allow-write="$GITHUB_OUTPUT" .github/ci/impact.ts
+        run: nix develop -c bun run .github/ci/impact.ts
       - id: group
         env:
           DISCOVER_MATRIX: ${{ steps.discover.outputs.matrix }}
         run: |
-          grouped="$(nix develop -c deno eval '
-            const raw = JSON.parse(Deno.env.get("DISCOVER_MATRIX") || "{\"include\":[]}");
+          grouped="$(nix develop -c bun -e '
+            const raw = JSON.parse(Bun.env["DISCOVER_MATRIX"] || "{\"include\":[]}");
             const bySystem = new Map();
             for (const entry of raw.include || []) {
               const existing = bySystem.get(entry.system) || { runner: entry.runner, system: entry.system, names: [] };

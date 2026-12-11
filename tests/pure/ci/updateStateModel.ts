@@ -1,5 +1,5 @@
 import type { BranchScenario, UpdateModel, UpdateReal } from "./updateStateContract.ts";
-import { assertEquals, assertInstanceOf, assertRejects } from "@jsr/std__assert";
+import { assertEquals, assertInstanceOf, assertRejects } from "coolheadedTestSupport/assert.ts";
 import { branchCommands, requests, success } from "./updateStateOracle.ts";
 import { CommandExitError } from "coolheadedCi/process.ts";
 import { FakeCommandRunner } from "coolheadedTestSupport/commandRunner.ts";

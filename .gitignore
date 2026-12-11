@@ -1,7 +1,6 @@
 .cache/
-.coverage/
+/coverage/
 .direnv/
-.generated/
 .idea/
 .omo/
 .pytest_cache/

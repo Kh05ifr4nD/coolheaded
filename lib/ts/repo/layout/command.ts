@@ -5,11 +5,7 @@ import {
   isLayoutError,
   toolExecutionError
 } from "coolheaded/repo/layout/model.ts";
-
-type CommandEnvironment = Readonly<{
-  clearEnv?: boolean;
-  env?: Readonly<Record<string, string>>;
-}>;
+import { readFile } from "node:fs/promises";
 
 const LAYOUT_COMMANDS = {
   cue: { environmentVariable: "COOLHEADED_CUE", versionArguments: ["version"] },
@@ -23,7 +19,7 @@ const LAYOUT_COMMANDS = {
 
 function resolveToolExecutable(command: LayoutCommand): string {
   const { environmentVariable } = LAYOUT_COMMANDS[command];
-  const executable = Deno.env.get(environmentVariable);
+  const executable = Bun.env[environmentVariable];
 
   if (typeof executable !== "string" || executable.length === 0) {
     throw internalInvariantError(
@@ -40,31 +36,32 @@ function resolveToolExecutable(command: LayoutCommand): string {
   return executable;
 }
 
-function isolatedCommandEnvironment(): CommandEnvironment {
-  return {
-    clearEnv: true,
-    env: { PATH: Deno.env.get("PATH") ?? "" }
-  };
-}
-
 async function executeCommand(
   command: LayoutCommand,
   args: readonly string[],
   cwd: string | undefined
-): Promise<Readonly<{ executable: string; output: Deno.CommandOutput }>> {
+): Promise<
+  Readonly<{
+    executable: string;
+    output: Readonly<{ code: number; stdout: Uint8Array; stderr: Uint8Array }>;
+  }>
+> {
   const executable = resolveToolExecutable(command);
 
   try {
-    const process = new Deno.Command(executable, {
-      args: [...args],
-      ...isolatedCommandEnvironment(),
+    const child = Bun.spawn([executable, ...args], {
+      env: { PATH: Bun.env["PATH"] ?? "" },
       ...(typeof cwd === "string" ? { cwd } : {}),
-      stderr: "piped",
-      stdin: "null",
-      stdout: "piped"
-    }).spawn();
-
-    return { executable, output: await process.output() };
+      stderr: "pipe",
+      stdin: "ignore",
+      stdout: "pipe"
+    });
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited,
+      new globalThis.Response(child.stdout).bytes(),
+      new globalThis.Response(child.stderr).bytes()
+    ]);
+    return { executable, output: { code, stderr, stdout } };
   } catch (error: unknown) {
     if (isLayoutError(error)) {
       throw error;
@@ -109,7 +106,7 @@ async function digestBytes(bytes: Readonly<ArrayLike<number>>): Promise<string> 
 }
 
 async function digestFile(path: string): Promise<string> {
-  return await digestBytes(await Deno.readFile(path));
+  return await digestBytes(await readFile(path));
 }
 
 async function digestText(text: string): Promise<string> {
@@ -121,7 +118,7 @@ async function toolExecutableBytes(
   executable: string
 ): Promise<Uint8Array> {
   try {
-    return await Deno.readFile(executable);
+    return await readFile(executable);
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
     throw toolExecutionError(command, executable, [], undefined, detail);
@@ -140,15 +137,15 @@ async function toolIdentity(command: LayoutCommand): Promise<ToolIdentity> {
   };
 }
 
-async function denoToolIdentity(): Promise<ToolIdentity> {
-  const executable = Deno.execPath();
-  const executableBytes = await Deno.readFile(executable);
+async function bunToolIdentity(): Promise<ToolIdentity> {
+  const executable = globalThis.process.execPath;
+  const executableBytes = await readFile(executable);
 
   return {
     executable,
     sha256: await digestBytes(executableBytes),
-    version: Deno.version.deno
+    version: Bun.version
   };
 }
 
-export { commandOutput, denoToolIdentity, digestFile, digestText, toolIdentity };
+export { commandOutput, bunToolIdentity, digestFile, digestText, toolIdentity };

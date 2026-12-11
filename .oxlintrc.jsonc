@@ -13,9 +13,9 @@
     "builtin": true
   },
   "globals": {
-    "Deno": "readonly"
+    "Bun": "readonly"
   },
-  "ignorePatterns": [".generated/deno.d.ts", "tsReset.d.ts", ".github/cache/*.ts"],
+  "ignorePatterns": ["tsReset.d.ts", ".github/cache/*.ts"],
   "options": {
     "denyWarnings": true,
     "reportUnusedDisableDirectives": "error",
@@ -25,6 +25,27 @@
   },
   "plugins": ["eslint", "import", "node", "oxc", "promise", "typescript", "unicorn"],
   "overrides": [
+    {
+      "files": ["**/*.ts"],
+      "rules": {
+        "import/no-nodejs-modules": [
+          "error",
+          {
+            "allow": [
+              "node:crypto",
+              "node:events",
+              "node:fs",
+              "node:fs/promises",
+              "node:net",
+              "node:os",
+              "node:path",
+              "node:process",
+              "node:url"
+            ]
+          }
+        ]
+      }
+    },
     {
       "files": ["packages/*/script/*.mjs"],
       "env": {

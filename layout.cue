@@ -24,12 +24,12 @@ package layout
 	tests?: #Directory
 
 	".gitignore"?:      #RegularFile
-	".oxfmtrc.jsonc"?:  #RegularFile
+	"bunfig.toml"?:     #RegularFile
 	".oxlintrc.jsonc"?: #RegularFile
 	"AGENTS.md"?:       #RegularFile
 	"README.md"?:       #RegularFile
-	"deno.jsonc"?:      #RegularFile
-	"deno.lock"?:       #RegularFile
+	"package.json"?:    #RegularFile
+	"bun.lock"?:        #RegularFile
 	"flake.lock"?:      #RegularFile
 	"flake.nix"?:       #RegularFile
 	"layout.cue"?:      #RegularFile
@@ -49,12 +49,12 @@ package layout
 	tests!: #Directory
 
 	".gitignore"!:      #RegularFile
-	".oxfmtrc.jsonc"!:  #RegularFile
+	"bunfig.toml"!:     #RegularFile
 	".oxlintrc.jsonc"!: #RegularFile
 	"AGENTS.md"!:       #RegularFile
 	"README.md"!:       #RegularFile
-	"deno.jsonc"!:      #RegularFile
-	"deno.lock"!:       #RegularFile
+	"package.json"!:    #RegularFile
+	"bun.lock"!:        #RegularFile
 	"flake.lock"!:      #RegularFile
 	"flake.nix"!:       #RegularFile
 	"layout.cue"!:      #RegularFile

@@ -1,15 +1,14 @@
-#!/usr/bin/env -S deno run --allow-env --allow-read --allow-run --allow-write
-
+#!/usr/bin/env bun
 import { readJson, writeOutput } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import type { UpdateLane } from "coolheadedCi/model.ts";
 import type { VersionSchemeName } from "coolheaded/core/version.ts";
-import { denoCommandRunner } from "coolheaded/core/denoCommandRunner.ts";
+import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 import { discoverPackage } from "./discover/package.ts";
 import { flakeInputUpdates } from "./discover/flakeInput.ts";
 
 interface DiscoverySelection {
-  readonly denoDependencies: boolean;
+  readonly bunDependencies: boolean;
   readonly flakeInputNames: readonly string[] | null;
   readonly flakeInputs: boolean;
   readonly packageNames: readonly string[] | null;
@@ -17,7 +16,7 @@ interface DiscoverySelection {
 }
 
 type DiscoveryAction =
-  | Readonly<{ readonly kind: "denoDependencies" }>
+  | Readonly<{ readonly kind: "bunDependencies" }>
   | Readonly<{ readonly kind: "flakeInput"; readonly names: readonly string[] | null }>
   | Readonly<{ readonly kind: "package"; readonly names: readonly string[] | null }>;
 
@@ -26,7 +25,7 @@ interface DiscoveryState {
     readonly currentVersion: string;
     readonly name: string;
   }>[];
-  readonly includeDenoDependencies: boolean;
+  readonly includeBunDependencies: boolean;
   readonly packageLanes: readonly Readonly<{
     readonly currentVersion: string;
     readonly name: string;
@@ -35,11 +34,11 @@ interface DiscoveryState {
 }
 
 function enabled(name: string): boolean {
-  return Deno.env.get(name) !== "false";
+  return Bun.env[name] !== "false";
 }
 
 function filteredNames(name: string): readonly string[] | null {
-  const value = Deno.env.get(name)?.trim();
+  const value = Bun.env[name]?.trim();
   return value === undefined || value.length === 0 ? null : value.split(/\s+/u);
 }
 
@@ -51,8 +50,8 @@ function discoveryPlan(selection: Readonly<DiscoverySelection>): readonly Discov
     ...(selection.flakeInputs
       ? ([{ kind: "flakeInput", names: selection.flakeInputNames }] satisfies DiscoveryAction[])
       : []),
-    ...(selection.denoDependencies
-      ? ([{ kind: "denoDependencies" }] satisfies DiscoveryAction[])
+    ...(selection.bunDependencies
+      ? ([{ kind: "bunDependencies" }] satisfies DiscoveryAction[])
       : [])
   ];
 }
@@ -64,7 +63,7 @@ function updateLanes(
     readonly versionScheme: VersionSchemeName;
   }>[],
   flakeInputLanes: readonly Readonly<{ readonly currentVersion: string; readonly name: string }>[],
-  includeDenoDependencies: boolean
+  includeBunDependencies: boolean
 ): readonly UpdateLane[] {
   const updates = [
     ...packageLanes.map((item): UpdateLane => ({
@@ -78,9 +77,9 @@ function updateLanes(
       kind: "flakeInput",
       name: item.name
     })),
-    ...(includeDenoDependencies
+    ...(includeBunDependencies
       ? ([
-          { currentVersion: "deno.lock", kind: "denoDependencies", name: "denoDependencies" }
+          { currentVersion: "bun.lock", kind: "bunDependencies", name: "bunDependencies" }
         ] satisfies [UpdateLane])
       : [])
   ];
@@ -116,26 +115,26 @@ async function discoverUpdateLanes(
         flakeInputLanes: flakeInputUpdates(await readJson("flake.lock"), action.names)
       });
     }
-    return applyActions(rest, { ...state, includeDenoDependencies: true });
+    return applyActions(rest, { ...state, includeBunDependencies: true });
   }
   const state = await applyActions(plan, {
     flakeInputLanes: [],
-    includeDenoDependencies: false,
+    includeBunDependencies: false,
     packageLanes: []
   });
-  return updateLanes(state.packageLanes, state.flakeInputLanes, state.includeDenoDependencies);
+  return updateLanes(state.packageLanes, state.flakeInputLanes, state.includeBunDependencies);
 }
 
 async function main(): Promise<void> {
   const include = await discoverUpdateLanes(
     discoveryPlan({
-      denoDependencies: enabled("UPDATE_DENO_DEPENDENCIES"),
+      bunDependencies: enabled("UPDATE_BUN_DEPENDENCIES"),
       flakeInputNames: filteredNames("INPUTS"),
       flakeInputs: enabled("UPDATE_FLAKE_INPUTS"),
       packageNames: filteredNames("PACKAGES"),
       packages: enabled("UPDATE_PACKAGES")
     }),
-    denoCommandRunner
+    bunCommandRunner
   );
   await writeOutput("matrix", JSON.stringify({ include }));
   await writeOutput("hasUpdates", String(include.length > 0));

@@ -4,7 +4,7 @@
 
 ## 依赖
 
-项目围绕 Deno、Effect 和 Oxc 生态开发维护，基于 fast-check 框架实现性质基测试。
+项目围绕 Bun、Effect 和 Oxlint 生态开发维护，基于 fast-check 框架实现性质基测试。
 
 ### Flake
 
@@ -13,12 +13,12 @@
 - [nixpkgs](https://github.com/NixOS/nixpkgs/tree/nixos-unstable)
 - [treefmt-nix](https://github.com/numtide/treefmt-nix)
 
-### JSR & NPM
+### Bun 与 npm
 
-- [@std/assert](https://jsr.io/@std/assert)
-- [@std/jsonc](https://jsr.io/@std/jsonc)
-- [@std/path](https://jsr.io/@std/path)
-- [@std/testing](https://jsr.io/@std/testing)
+在 `nix develop` 中使用 `bun run check` 检查类型和布局，使用 `bun run lint` 执行 Oxlint，使用 `bun run test:runtime` 运行测试。性质测试由 fast-check 生成输入并缩减失败样例，按失败输出中的命令重放。统一格式化入口为 `nix fmt`。
+
+- [Bun](https://bun.com/docs)
+- [semver](https://npmx.dev/package/semver)
 - [@total-typescript/ts-reset](https://npmx.dev/package/@total-typescript/ts-reset)
 - [effect](https://npmx.dev/package/effect)
 - [fast-check](https://npmx.dev/package/fast-check)

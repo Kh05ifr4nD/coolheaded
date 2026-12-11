@@ -9,6 +9,7 @@ const MIN_FAST_CHECK_SEED = -2_147_483_648;
 const FAST_CHECK_ENVIRONMENT_VARIABLES = [
   "FAST_CHECK_SEED",
   "FAST_CHECK_PATH",
+  "FAST_CHECK_REPLAY_ARGUMENT",
   "FAST_CHECK_RUNS"
 ] as const;
 const CANONICAL_ENVIRONMENT_VARIABLE = /^[A-Z_][A-Z0-9_]*$/u;
@@ -66,9 +67,9 @@ function canonicalInteger(
 
 function runtimeEnvironment(): FastCheckEnvironment {
   return {
-    FAST_CHECK_PATH: Deno.env.get("FAST_CHECK_PATH"),
-    FAST_CHECK_RUNS: Deno.env.get("FAST_CHECK_RUNS"),
-    FAST_CHECK_SEED: Deno.env.get("FAST_CHECK_SEED")
+    FAST_CHECK_PATH: Bun.env["FAST_CHECK_PATH"],
+    FAST_CHECK_RUNS: Bun.env["FAST_CHECK_RUNS"],
+    FAST_CHECK_SEED: Bun.env["FAST_CHECK_SEED"]
   };
 }
 
@@ -171,21 +172,18 @@ function assertResult(target: ReplayTarget, result: Readonly<FastCheckResult>, r
       `FAST_CHECK_SEED=${shellQuote(String(result.seed))}`,
       `FAST_CHECK_PATH=${shellQuote(result.counterexamplePath)}`,
       `FAST_CHECK_RUNS=${shellQuote(String(runs))}`,
+      ...replayArguments.map(
+        (argument: string): string => `FAST_CHECK_REPLAY_ARGUMENT=${shellQuote(argument)}`
+      ),
       ...(unsetEnvironmentVariables.length === 0
         ? []
         : [
             "env",
             ...unsetEnvironmentVariables.flatMap((name: string): readonly string[] => ["-u", name])
           ]),
-      "deno test --no-check",
-      `--allow-env=${[...FAST_CHECK_ENVIRONMENT_VARIABLES, ...unsetEnvironmentVariables].join(
-        ","
-      )}`,
-      `--filter ${shellQuote(target.filter)}`,
-      shellQuote(target.file),
-      ...(replayArguments.length === 0
-        ? []
-        : ["--", ...replayArguments.map((argument: string): string => shellQuote(argument))])
+      "bun test",
+      `--test-name-pattern ${shellQuote(`^${target.filter.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)}$`)}`,
+      shellQuote(target.file)
     ].join(" ");
     throw new FastCheckFailureError(
       target,

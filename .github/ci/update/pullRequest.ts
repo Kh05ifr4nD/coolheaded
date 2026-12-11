@@ -1,8 +1,7 @@
-#!/usr/bin/env -S deno run --allow-env --allow-run
-
+#!/usr/bin/env bun
 import { isRecord, run, writeStdout } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
-import { denoCommandRunner } from "coolheaded/core/denoCommandRunner.ts";
+import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 
 const BASE_BRANCH = "main";
 
@@ -68,7 +67,7 @@ function labelColor(label: string): string {
     case "automated": {
       return "ededed";
     }
-    case "denoDependencies": {
+    case "bunDependencies": {
       return "3178c6";
     }
     case "dependencies": {
@@ -87,7 +86,7 @@ function labelColor(label: string): string {
 }
 
 function repositoryName(): string {
-  const repository = Deno.env.get("GITHUB_REPOSITORY");
+  const repository = Bun.env["GITHUB_REPOSITORY"];
   if (repository === undefined || repository.length === 0) {
     throw new Error("GITHUB_REPOSITORY is required to enable auto-merge");
   }
@@ -310,13 +309,13 @@ async function main(args: readonly string[]): Promise<void> {
   const config = parseConfig(args);
   await createOrUpdatePullRequest(
     config,
-    denoCommandRunner,
+    bunCommandRunner,
     config.autoMerge ? repositoryName() : undefined
   );
 }
 
 if (import.meta.main) {
-  void main(Deno.args);
+  void main(Bun.argv.slice(2));
 }
 
 export {

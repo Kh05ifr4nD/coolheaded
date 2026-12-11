@@ -5,7 +5,7 @@ description: Use when editing TypeScript imports/exports, fixing oxlint import/s
 
 # 遵守 Oxlint Import 规则
 
-首先阅读 `.oxlintrc.jsonc`、`deno.jsonc`。
+首先阅读 `.oxlintrc.jsonc`、`tsconfig.json`、`package.json`。
 
 ## 规范
 
@@ -15,7 +15,7 @@ description: Use when editing TypeScript imports/exports, fixing oxlint import/s
 - 本地模块需要显式 `.ts` 后缀。
 - 禁止绝对路径、自导入、重复导入、空命名导入块、可变导出、命名空间导入。
 - 禁止副作用导入 `import "..."`。确实需要时，先在 `.oxlintrc.jsonc` 添加严格受限范围 allow 并说明理由。
-- 不导入 Node 内置模块。确实需要 Node 兼容层时再三确认规则边界。
+- 在 Bun 中使用 Node 兼容 API 时，遵守 `.oxlintrc.jsonc` 的模块白名单，使用 `node:` 前缀。
 - 非类型依赖每个文件最多 48 个。若超过则拆分文件或下沉辅助逻辑。
 - 避免值依赖环。只含 `import type` 的循环默认会被 `import/no-cycle` 忽略；修复方法为调整依赖方向或抽象共享模块。
 - 严禁使用注释绕过规则。

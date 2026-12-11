@@ -1,0 +1,25 @@
+{
+  "name": "coolheaded",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "bun run check:types && bun run check:layout",
+    "check:layout": "bun run lib/ts/repo/layout.ts",
+    "check:types": "bun check --no-script --project tsconfig.json",
+    "lint": "oxlint --type-aware --type-check --tsconfig tsconfig.json --config .oxlintrc.jsonc",
+    "test": "bun run check:types && bun run test:runtime",
+    "test:runtime": "env -u GH_TOKEN -u GITHUB_TOKEN bun run test:suites",
+    "test:suites": "coolheaded-test pure && coolheaded-test write && bun test --path-ignore-patterns='**/tests/integration/write/**' ./tests/integration ./.github/cache",
+    "update:bunDependencies": "bun run .github/ci/update/run/bunDependencies.ts"
+  },
+  "dependencies": {
+    "effect": "^3.21.2",
+    "semver": "^7.8.5"
+  },
+  "devDependencies": {
+    "@total-typescript/ts-reset": "^0.6.1",
+    "@types/bun": "^1.4.4",
+    "@types/semver": "^7.7.1",
+    "fast-check": "^3.23.2"
+  }
+}

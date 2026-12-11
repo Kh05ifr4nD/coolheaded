@@ -36,12 +36,12 @@
     "strictNullChecks": true,
     "strictPropertyInitialization": true,
     "target": "ESNext",
-    "types": [],
+    "types": ["bun"],
     "useUnknownInCatchVariables": true,
     "verbatimModuleSyntax": true
   },
   "include": [
-    ".generated/deno.d.ts",
+    ".github/cache/**/*.ts",
     ".github/ci/**/*.ts",
     "packages/*/script/*.mjs",
     "packages/*/update.ts",

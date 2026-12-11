@@ -42,7 +42,7 @@ jobs:
           CHECKS: ${{ inputs.checks }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_EVENT_BEFORE: ${{ github.event.before }}
-        run: nix develop -c deno run --allow-env --allow-read --allow-run --allow-write="$GITHUB_OUTPUT" .github/ci/impact.ts
+        run: nix develop -c bun run .github/ci/impact.ts
   discoverQualityTarget:
     runs-on: ubuntu-24.04
     outputs:
@@ -54,7 +54,7 @@ jobs:
       - uses: cachix/install-nix-action@b97f05dcb019ddea06450a50ef6203d2fdc19fee # v31
       - id: matrix
         run: |
-          matrix="$(nix shell --inputs-from . nixpkgs#deno -c deno eval 'import { SYSTEM_TARGETS } from "./lib/ts/system/target.ts"; console.log(JSON.stringify({ include: SYSTEM_TARGETS.map(({ runner, system }) => ({ runner, system })) }));')"
+          matrix="$(nix shell --inputs-from . nixpkgs#bun -c bun -e 'import { SYSTEM_TARGETS } from "./lib/ts/system/target.ts"; console.log(JSON.stringify({ include: SYSTEM_TARGETS.map(({ runner, system }) => ({ runner, system })) }));')"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
   checkQuality:
     needs: discoverQualityTarget
@@ -88,24 +88,14 @@ jobs:
         with:
           name: fury-macos-evidence
           path: ${{ runner.temp }}/fury-macos-evidence
-  enforceCoveragePolicy:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@b97f05dcb019ddea06450a50ef6203d2fdc19fee # v31
-      - run: nix develop -c deno task test:coverage
   check:
-    needs:
-      - checkQuality
-      - enforceCoveragePolicy
+    needs: checkQuality
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - run: |
-          if [ "${{ needs.checkQuality.result }}" != success ] || [ "${{ needs.enforceCoveragePolicy.result }}" != success ]; then
-            echo "Quality or coverage failed"
+          if [ "${{ needs.checkQuality.result }}" != success ]; then
+            echo "Quality checks failed"
             exit 1
           fi
   buildActivatedCheck:

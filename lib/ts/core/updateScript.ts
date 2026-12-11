@@ -1,22 +1,10 @@
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { Effect } from "effect";
-import { denoCommandRunner } from "coolheaded/core/denoCommandRunner.ts";
+import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
+import { fileURLToPath } from "node:url";
 import { semverVersionScheme } from "coolheaded/core/version.ts";
 
 type VersionScheme = typeof semverVersionScheme;
-
-interface RuntimeWritable {
-  readonly write: (bytes: unknown) => Promise<number>;
-}
-
-interface DenoRuntime {
-  readonly args: readonly string[];
-  readonly exit: (code: number) => never;
-  readonly mainModule: string;
-  readonly readTextFile: (path: string) => Promise<string>;
-  readonly stderr: RuntimeWritable;
-  readonly writeTextFile: (path: string, data: string) => Promise<void>;
-}
 
 class UpdateError extends Error {
   public override readonly name = "UpdateError";
@@ -30,32 +18,8 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isDenoRuntime(value: unknown): value is DenoRuntime {
-  if (!isRecord(value) || !isRecord(value["stderr"])) {
-    return false;
-  }
-
-  return (
-    Array.isArray(value["args"]) &&
-    typeof value["mainModule"] === "string" &&
-    typeof value["exit"] === "function" &&
-    typeof value["readTextFile"] === "function" &&
-    typeof value["writeTextFile"] === "function" &&
-    typeof value["stderr"]["write"] === "function"
-  );
-}
-
-function denoRuntime(): DenoRuntime {
-  const runtime = Reflect.get(globalThis, "Deno");
-  if (isDenoRuntime(runtime)) {
-    return runtime;
-  }
-
-  throw new Error("Deno runtime is unavailable");
-}
-
 function scriptPath(relativePath: string, moduleUrl: string): string {
-  return new globalThis.URL(relativePath, moduleUrl).pathname;
+  return fileURLToPath(new globalThis.URL(relativePath, moduleUrl));
 }
 
 function requestedVersion(
@@ -85,7 +49,9 @@ function requestedOrLatestVersion<LatestError extends Error>(
 }
 
 function writeTextFile(path: string, contents: string): Effect.Effect<void> {
-  return Effect.promise((): Promise<void> => denoRuntime().writeTextFile(path, contents));
+  return Effect.promise(async (): Promise<void> => {
+    await Bun.write(path, contents);
+  });
 }
 
 function readTextFile(path: string): Effect.Effect<string, UpdateError> {
@@ -97,7 +63,7 @@ function readTextFile(path: string): Effect.Effect<string, UpdateError> {
 
       return new UpdateError(`Failed to read ${path}`);
     },
-    try: (): Promise<string> => denoRuntime().readTextFile(path)
+    try: (): Promise<string> => Bun.file(path).text()
   });
 }
 
@@ -227,8 +193,8 @@ function errorMessage(error: unknown): string {
 
 async function reportError(error: unknown): Promise<void> {
   const encodedError = new globalThis.TextEncoder().encode(`${errorMessage(error)}\n`);
-  await denoRuntime().stderr.write(encodedError);
-  denoRuntime().exit(1);
+  await Bun.write(Bun.stderr, encodedError);
+  globalThis.process.exitCode = 1;
 }
 
 function reportErrorEffect(error: unknown): Effect.Effect<void> {
@@ -241,8 +207,8 @@ function runUpdateScript(
   moduleUrl: string,
   program: (args: readonly string[], runner: CommandRunner) => Effect.Effect<void, Error>
 ): void {
-  if (denoRuntime().mainModule === moduleUrl) {
-    const updateEffect = program(denoRuntime().args, denoCommandRunner);
+  if (Bun.main === fileURLToPath(moduleUrl)) {
+    const updateEffect = program(Bun.argv.slice(2), bunCommandRunner);
     const reportedEffect = Effect.catchAll(updateEffect, reportErrorEffect);
 
     Effect.runFork(reportedEffect);
@@ -251,7 +217,6 @@ function runUpdateScript(
 
 export {
   commandOutput,
-  denoRuntime,
   formatNixFile,
   newerPinVersion,
   readTextFile,

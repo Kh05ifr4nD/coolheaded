@@ -1,4 +1,6 @@
-import { dirname, join } from "@jsr/std__path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import nodePath from "node:path";
+import { tmpdir } from "node:os";
 
 const EXECUTABLE_MODE = 0o755;
 const PROBE_ERROR_EXIT_CODE = 19;
@@ -27,7 +29,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 function requiredToolPath(environmentVariable: string): string {
-  const value = Deno.env.get(environmentVariable);
+  const value = Bun.env[environmentVariable];
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`${environmentVariable} is not set; run tests in nix develop`);
   }
@@ -35,26 +37,57 @@ function requiredToolPath(environmentVariable: string): string {
   return value;
 }
 
+type ProcessRequest = Readonly<{
+  readonly args: readonly string[];
+  readonly cwd?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly input?: readonly number[];
+}>;
+
+async function runProcess(
+  executable: string,
+  request: Readonly<ProcessRequest>
+): Promise<
+  Readonly<{
+    readonly code: number;
+    readonly success: boolean;
+    readonly stdout: Readonly<Uint8Array>;
+    readonly stderr: Readonly<Uint8Array>;
+  }>
+> {
+  const child = Bun.spawn([executable, ...request.args], {
+    ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
+    ...(request.env === undefined ? {} : { env: request.env }),
+    stderr: "pipe",
+    stdin: request.input === undefined ? "ignore" : new Uint8Array(request.input),
+    stdout: "pipe"
+  });
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new globalThis.Response(child.stdout).bytes(),
+    new globalThis.Response(child.stderr).bytes()
+  ]);
+  return { code, stderr, stdout, success: code === 0 };
+}
+
+async function temporaryFile(prefix: string): Promise<string> {
+  const directory = await mkdtemp(nodePath.join(tmpdir(), prefix));
+  const path = nodePath.join(directory, "probe.ts");
+  await writeFile(path, "");
+  return path;
+}
+
 async function runGit(
   repositoryRoot: string,
   args: readonly string[],
   input?: string
 ): Promise<string> {
-  const process = new Deno.Command(requiredToolPath("COOLHEADED_GIT"), {
-    args: [...args],
-    clearEnv: true,
+  const output = await runProcess(requiredToolPath("COOLHEADED_GIT"), {
+    args,
     cwd: repositoryRoot,
-    env: { PATH: Deno.env.get("PATH") ?? "" },
-    stderr: "piped",
-    stdin: input === undefined ? "null" : "piped",
-    stdout: "piped"
-  }).spawn();
-  if (input !== undefined) {
-    const writer = process.stdin.getWriter();
-    await writer.write(new globalThis.TextEncoder().encode(input));
-    await writer.close();
-  }
-  const output = await process.output();
+    env: { PATH: Bun.env["PATH"] ?? "" },
+    ...(input === undefined ? {} : { input: [...new globalThis.TextEncoder().encode(input)] })
+  });
   const stderr = new globalThis.TextDecoder().decode(output.stderr).trim();
   if (!output.success) {
     throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
@@ -68,19 +101,12 @@ async function runGitBytes(
   args: readonly string[],
   input: readonly number[]
 ): Promise<void> {
-  const process = new Deno.Command(requiredToolPath("COOLHEADED_GIT"), {
-    args: [...args],
-    clearEnv: true,
+  const output = await runProcess(requiredToolPath("COOLHEADED_GIT"), {
+    args,
     cwd: repositoryRoot,
-    env: { PATH: Deno.env.get("PATH") ?? "" },
-    stderr: "piped",
-    stdin: "piped",
-    stdout: "piped"
-  }).spawn();
-  const writer = process.stdin.getWriter();
-  await writer.write(Uint8Array.from(input));
-  await writer.close();
-  const output = await process.output();
+    env: { PATH: Bun.env["PATH"] ?? "" },
+    input
+  });
   if (!output.success) {
     throw new Error(new globalThis.TextDecoder().decode(output.stderr).trim());
   }
@@ -93,9 +119,9 @@ async function writeRepositoryFixture(
   const pathFields = fixture.pathFields ?? "";
   const requiredFields = fixture.requiredFields ?? "";
   await runGit(repositoryRoot, ["init"]);
-  await Deno.writeTextFile(join(repositoryRoot, ".gitignore"), fixture.gitignore ?? "");
-  await Deno.writeTextFile(
-    join(repositoryRoot, "layout.cue"),
+  await writeFile(nodePath.join(repositoryRoot, ".gitignore"), fixture.gitignore ?? "");
+  await writeFile(
+    nodePath.join(repositoryRoot, "layout.cue"),
     `package layout
 
 #RegularFile: true
@@ -115,10 +141,10 @@ ${requiredFields}
   );
   await Promise.all(
     (fixture.files ?? []).map(async (file: FixtureFile): Promise<void> => {
-      const path = join(repositoryRoot, file.path);
-      const parent = join(path, "..");
-      await Deno.mkdir(parent, { recursive: true });
-      await Deno.writeTextFile(path, file.contents);
+      const path = nodePath.join(repositoryRoot, file.path);
+      const parent = nodePath.join(path, "..");
+      await mkdir(parent, { recursive: true });
+      await writeFile(path, file.contents);
     })
   );
   await runGit(repositoryRoot, ["add", ".gitignore", "layout.cue"]);
@@ -129,30 +155,18 @@ async function runLayoutChecker(
   cuePath: string
 ): Promise<LayoutCheckerOutput> {
   const gitPath = requiredToolPath("COOLHEADED_GIT");
-  const repositoryAccessPath = await Deno.realPath(repositoryRoot);
-  const temporaryRoot = dirname(repositoryRoot);
-  const temporaryAccessRoot = dirname(repositoryAccessPath);
-  const output = await new Deno.Command(Deno.execPath(), {
-    args: [
-      "run",
-      "--no-check",
-      "--allow-env=PATH,COOLHEADED_CUE,COOLHEADED_GIT",
-      `--allow-read=${repositoryRoot},${repositoryAccessPath},${temporaryRoot},${temporaryAccessRoot},${cuePath},${gitPath},${Deno.execPath()}`,
-      `--allow-run=${cuePath},${gitPath}`,
-      `--allow-write=${temporaryRoot},${temporaryAccessRoot}`,
-      join(REPOSITORY_ROOT_PATH, "lib/ts/repo/layout.ts")
-    ],
-    clearEnv: true,
+  const temporaryRoot = nodePath.dirname(repositoryRoot);
+  const output = await runProcess(requiredToolPath("COOLHEADED_BUN"), {
+    args: ["run", nodePath.join(REPOSITORY_ROOT_PATH, "lib/ts/repo/layout.ts")],
     cwd: repositoryRoot,
     env: {
+      COOLHEADED_BUN: requiredToolPath("COOLHEADED_BUN"),
       COOLHEADED_CUE: cuePath,
       COOLHEADED_GIT: gitPath,
-      PATH: Deno.env.get("PATH") ?? "",
+      PATH: Bun.env["PATH"] ?? "",
       TMPDIR: temporaryRoot
-    },
-    stderr: "piped",
-    stdout: "piped"
-  }).output();
+    }
+  });
 
   return {
     stderr: new globalThis.TextDecoder().decode(output.stderr),
@@ -164,54 +178,39 @@ async function runLayoutErrorProbe(
   repositoryRoot: string,
   cuePath: string
 ): Promise<LayoutProbeResult> {
-  const probePath = await Deno.makeTempFile({ prefix: "coolheaded-layout-probe-" });
+  const probePath = await temporaryFile("coolheaded-layout-probe-");
   try {
     const gitPath = requiredToolPath("COOLHEADED_GIT");
-    const repositoryAccessPath = await Deno.realPath(repositoryRoot);
-    const temporaryRoot = dirname(probePath);
-    const temporaryAccessRoot = dirname(await Deno.realPath(probePath));
+    const temporaryRoot = nodePath.dirname(probePath);
     const checkModule = new globalThis.URL(
       "lib/ts/repo/layout/check.ts",
       new globalThis.URL(`file://${REPOSITORY_ROOT_PATH}/`)
     ).href;
-    await Deno.writeTextFile(
+    await writeFile(
       probePath,
       `import { checkLayout } from ${JSON.stringify(checkModule)};
 try {
-  await checkLayout(Deno.args[0] ?? "");
-  Deno.exit(0);
+  await checkLayout(Bun.argv.slice(2)[0] ?? "");
+  globalThis.process.exit(0);
 } catch (error: unknown) {
   if (error instanceof Error) {
     console.log(JSON.stringify({ ...error, message: error.message, name: error.name }));
-    Deno.exit(19);
+    globalThis.process.exit(19);
   }
   throw error;
 }
 `
     );
-    const output = await new Deno.Command(Deno.execPath(), {
-      args: [
-        "run",
-        "--no-check",
-        `--config=${REPOSITORY_ROOT_PATH}/deno.jsonc`,
-        "--allow-env=PATH,COOLHEADED_CUE,COOLHEADED_GIT",
-        `--allow-read=${repositoryRoot},${repositoryAccessPath},${temporaryRoot},${temporaryAccessRoot},${cuePath},${gitPath},${Deno.execPath()}`,
-        `--allow-run=${cuePath},${gitPath}`,
-        `--allow-write=${temporaryRoot},${temporaryAccessRoot}`,
-        probePath,
-        repositoryRoot
-      ],
-      clearEnv: true,
+    const output = await runProcess(requiredToolPath("COOLHEADED_BUN"), {
+      args: ["run", probePath, repositoryRoot],
       cwd: repositoryRoot,
       env: {
         COOLHEADED_CUE: cuePath,
         COOLHEADED_GIT: gitPath,
-        PATH: Deno.env.get("PATH") ?? "",
+        PATH: Bun.env["PATH"] ?? "",
         TMPDIR: temporaryRoot
-      },
-      stderr: "piped",
-      stdout: "piped"
-    }).output();
+      }
+    });
     if (output.code !== PROBE_ERROR_EXIT_CODE) {
       throw new Error(new globalThis.TextDecoder().decode(output.stderr).trim());
     }
@@ -221,22 +220,24 @@ try {
     }
     return value;
   } finally {
-    await Deno.remove(probePath);
+    await rm(nodePath.dirname(probePath), { recursive: true });
   }
 }
 
 async function withTemporaryDirectory<Success>(
   useDirectory: (directoryPath: string) => Promise<Success>
 ): Promise<Success> {
-  const directoryPath = await Deno.makeTempDir({ prefix: "coolheaded-layout-test-" });
+  const directoryPath = await mkdtemp(nodePath.join(tmpdir(), "coolheaded-layout-test-"));
   try {
     return await useDirectory(directoryPath);
   } finally {
-    await Deno.remove(directoryPath, { recursive: true });
+    await rm(directoryPath, { recursive: true });
   }
 }
 
 export {
+  runProcess,
+  temporaryFile,
   EXECUTABLE_MODE,
   REPOSITORY_ROOT_PATH,
   requiredToolPath,

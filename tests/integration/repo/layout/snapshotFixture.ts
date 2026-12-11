@@ -1,6 +1,7 @@
-import { REPOSITORY_ROOT_PATH, requiredToolPath } from "./fixture.ts";
+import { REPOSITORY_ROOT_PATH, requiredToolPath, runProcess, temporaryFile } from "./fixture.ts";
 import type { RepositorySnapshot, ToolIdentity } from "coolheaded/repo/layout/types.ts";
-import { dirname } from "@jsr/std__path";
+import { rm, writeFile } from "node:fs/promises";
+import nodePath from "node:path";
 
 type ToolEnvironment = Readonly<{
   readonly cue: string;
@@ -46,8 +47,8 @@ function parseRepositorySnapshot(value: unknown): RepositorySnapshot {
     indexTree: value["indexTree"],
     layoutSha256: value["layoutSha256"],
     tools: {
+      bun: parseToolIdentity(value["tools"]["bun"]),
       cue: parseToolIdentity(value["tools"]["cue"]),
-      deno: parseToolIdentity(value["tools"]["deno"]),
       git: parseToolIdentity(value["tools"]["git"])
     }
   };
@@ -57,52 +58,37 @@ async function runSnapshotProbe(
   repositoryRoot: string,
   tools: ToolEnvironment
 ): Promise<RepositorySnapshot> {
-  const probePath = await Deno.makeTempFile({ prefix: "coolheaded-snapshot-probe-" });
+  const probePath = await temporaryFile("coolheaded-snapshot-probe-");
   try {
-    const repositoryAccessPath = await Deno.realPath(repositoryRoot);
-    const temporaryRoot = dirname(probePath);
-    const temporaryAccessRoot = dirname(await Deno.realPath(probePath));
     const gitModule = new globalThis.URL(
       "lib/ts/repo/layout/git.ts",
       new globalThis.URL(`file://${REPOSITORY_ROOT_PATH}/`)
     ).href;
-    await Deno.writeTextFile(
+    await writeFile(
       probePath,
       `import { repositorySnapshot } from ${JSON.stringify(gitModule)};
-const snapshot = await repositorySnapshot(Deno.args[0] ?? "", {
+const snapshot = await repositorySnapshot(Bun.argv.slice(2)[0] ?? "", {
   indexPaths: [".gitignore", "layout.cue"],
   visiblePaths: [],
 });
 console.log(JSON.stringify(snapshot));
 `
     );
-    const output = await new Deno.Command(Deno.execPath(), {
-      args: [
-        "run",
-        "--no-check",
-        `--config=${REPOSITORY_ROOT_PATH}/deno.jsonc`,
-        "--allow-env=PATH,COOLHEADED_CUE,COOLHEADED_GIT",
-        `--allow-read=${repositoryRoot},${repositoryAccessPath},${temporaryRoot},${temporaryAccessRoot},${tools.cue},${tools.git},${Deno.execPath()}`,
-        `--allow-run=${tools.cue},${tools.git}`,
-        probePath,
-        repositoryRoot
-      ],
-      clearEnv: true,
+    const output = await runProcess(requiredToolPath("COOLHEADED_BUN"), {
+      args: ["run", probePath, repositoryRoot],
       cwd: repositoryRoot,
       env: {
         COOLHEADED_CUE: tools.cue,
         COOLHEADED_GIT: tools.git,
-        PATH: Deno.env.get("PATH") ?? ""
-      },
-      stderr: "piped",
-      stdout: "piped"
-    }).output();
+        PATH: Bun.env["PATH"] ?? ""
+      }
+    });
     if (!output.success) {
       throw new Error(new globalThis.TextDecoder().decode(output.stderr).trim());
     }
     return parseRepositorySnapshot(JSON.parse(new globalThis.TextDecoder().decode(output.stdout)));
   } finally {
-    await Deno.remove(probePath);
+    await rm(nodePath.dirname(probePath), { recursive: true });
   }
 }
 
