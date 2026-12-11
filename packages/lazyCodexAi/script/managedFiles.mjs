@@ -7,7 +7,7 @@ import nodePath from "node:path";
  * @typedef {{flag: string, mode: number}} WriteOptions
  * @typedef {{update(text: string): Hash, digest(encoding: "hex"): string}} Hash
  * @type {{
- *   constants: {O_NOFOLLOW: number},
+ *   constants: {O_NOFOLLOW: number, O_NONBLOCK: number},
  *   lstatSync(file: string, options: {throwIfNoEntry: false}): Stats | undefined,
  *   fstatSync(fd: number): Stats,
  *   openSync(file: string, flags: number): number,
@@ -17,7 +17,6 @@ import nodePath from "node:path";
  *   writeFileSync(file: string, text: string, options: WriteOptions): void,
  *   renameSync(from: string, to: string): void,
  *   unlinkSync(file: string): void,
- *   existsSync(file: string): boolean
  * }}
  */
 const fs = nodeFs;
@@ -49,17 +48,21 @@ function safePath(root, target) {
 
 /** @param {string} file @returns {string | null} */
 function regularText(file) {
-  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true) {
-    return null;
-  }
-  const descriptor = fs.openSync(file, fs.constants.O_NOFOLLOW);
   try {
-    if (!fs.fstatSync(descriptor).isFile()) {
-      throw new Error(`Expected a regular file: ${file}`);
+    const descriptor = fs.openSync(file, fs.constants.O_NOFOLLOW + fs.constants.O_NONBLOCK);
+    try {
+      if (!fs.fstatSync(descriptor).isFile()) {
+        throw new Error(`Expected a regular file: ${file}`);
+      }
+      return fs.readFileSync(descriptor, "utf8");
+    } finally {
+      fs.closeSync(descriptor);
     }
-    return fs.readFileSync(descriptor, "utf8");
-  } finally {
-    fs.closeSync(descriptor);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -181,12 +184,9 @@ function cleanupConfig(home, file, transform, timestamp) {
   if (!safePath(home, file)) {
     throw new Error(`Refusing unsafe Codex config path: ${file}`);
   }
-  if (!fs.existsSync(file)) {
-    return { changed: false };
-  }
   const original = regularText(file);
   if (original === null) {
-    throw new Error(`Refusing non-regular Codex config: ${file}`);
+    return { changed: false };
   }
   const next = transform(original);
   if (next === original) {
