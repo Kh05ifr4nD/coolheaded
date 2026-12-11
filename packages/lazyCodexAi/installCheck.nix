@@ -243,6 +243,9 @@
     "$installCheckCodexHome" "$installCheckCodexHome" \
     > "$stalePlugin/.installed-agents.json"
   printf '\n# personal edits\n' >> "$installCheckCodexHome/agents/plan.toml"
+  rm "$installCheckCodexHome/agents/metis.toml"
+  mkdir "$installCheckCodexHome/agents/metis.toml"
+  touch "$installCheckCodexHome/agents/metis.toml/sentinel"
   rm "$installCheckCodexHome/agents/librarian.toml"
   ln -s "$installCheckCodexHome/agents/user-owned.toml" "$installCheckCodexHome/agents/librarian.toml"
 
@@ -275,6 +278,8 @@
     || failCheck "lazycodex-ai uninstall trusted a stale agent manifest"
   grep -Fx '# personal edits' "$installCheckCodexHome/agents/plan.toml" > /dev/null \
     || failCheck "lazycodex-ai uninstall removed a modified agent"
+  test -f "$installCheckCodexHome/agents/metis.toml/sentinel" \
+    || failCheck "lazycodex-ai uninstall modified a replacement directory"
   test -L "$installCheckCodexHome/agents/librarian.toml" \
     || failCheck "lazycodex-ai uninstall removed a replacement symlink"
   grep -F './agents/plan.toml' "$installCheckCodexHome/config.toml" > /dev/null \

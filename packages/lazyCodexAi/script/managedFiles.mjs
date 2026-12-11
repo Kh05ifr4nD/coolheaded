@@ -46,12 +46,15 @@ function safePath(root, target) {
   return true;
 }
 
-/** @param {string} file @returns {string | null} */
-function regularText(file) {
+/** @param {string} file @param {{skipSpecial?: boolean}} options @returns {string | null} */
+function regularText(file, { skipSpecial = false } = {}) {
   try {
     const descriptor = fs.openSync(file, fs.constants.O_NOFOLLOW + fs.constants.O_NONBLOCK);
     try {
       if (!fs.fstatSync(descriptor).isFile()) {
+        if (skipSpecial) {
+          return null;
+        }
         throw new Error(`Expected a regular file: ${file}`);
       }
       return fs.readFileSync(descriptor, "utf8");
@@ -59,7 +62,11 @@ function regularText(file) {
       fs.closeSync(descriptor);
     }
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+    const code = error instanceof Error && "code" in error ? error.code : null;
+    if (
+      code === "ENOENT" ||
+      (skipSpecial && (code === "EISDIR" || code === "ENXIO" || code === "ELOOP"))
+    ) {
       return null;
     }
     throw error;
@@ -68,7 +75,7 @@ function regularText(file) {
 
 /** @param {string} file @returns {string | null} */
 function digest(file) {
-  const contents = regularText(file);
+  const contents = regularText(file, { skipSpecial: true });
   return contents === null ? null : nodeCrypto.createHash("sha256").update(contents).digest("hex");
 }
 
