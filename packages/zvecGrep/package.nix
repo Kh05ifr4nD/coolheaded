@@ -8,14 +8,12 @@
 let
   inherit (stdenv.hostPlatform) isLinux;
   pname = "zvec-grep";
-  targets = builtins.fromJSON (builtins.readFile ./platforms.json);
+  platformPackages = builtins.fromJSON (builtins.readFile ./platforms.json);
 in
-packageLib.mkReleaseBinaryPackage {
-  inherit pname targets;
+packageLib.mkNpmTarballPackage {
+  inherit pname platformPackages;
   mainProgram = "zg";
 
-  asset = { target, version }: "${packageLib.npmTarballName target}-${version}.tgz";
-  url = { target, releaseAsset, ... }: "https://registry.npmjs.org/${target}/-/${releaseAsset}";
   changelog = { version, ... }: "https://github.com/zvec-ai/zvec-grep/releases/tag/v${version}";
 
   nativeBuildInputs = lib.optionals isLinux [ autoPatchelfHook ];
