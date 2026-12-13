@@ -1,7 +1,7 @@
 { pkgs }:
 
 let
-  hash = "sha256-lLmRm0j3ASg24OJcPxFJIlUn9SHWISyNrZNwdmXpR2U=";
+  hash = "sha256-IgMZnrqoxZp0Xk6mlpn6osLCgAVzLDXN+Z5hRNkEoec=";
   source = pkgs.lib.fileset.toSource {
     root = ../.;
     fileset = pkgs.lib.fileset.unions [
