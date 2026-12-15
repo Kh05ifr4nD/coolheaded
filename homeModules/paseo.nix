@@ -90,6 +90,7 @@ let
 in
 {
   imports = [
+    ./paseo/desktop.nix
     (lib.mkRenamedOptionModule [ "services" "paseo" "allowedHosts" ] [ "services" "paseo" "hostnames" ])
   ];
 

@@ -19,6 +19,10 @@
     };
     home.homeDirectory = lib.mkOption { type = lib.types.str; };
     home.username = lib.mkOption { type = lib.types.str; };
+    home.activation = lib.mkOption {
+      type = lib.types.attrsOf lib.types.raw;
+      default = { };
+    };
     home.packages = lib.mkOption {
       type = lib.types.listOf lib.types.package;
       default = [ ];

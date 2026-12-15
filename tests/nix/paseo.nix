@@ -1,6 +1,7 @@
 {
   lib,
   pkgs,
+  homeManager ? null,
   module ? ../../homeModules/paseo.nix,
 }:
 
@@ -55,6 +56,20 @@ let
     relay.enable = false;
   };
   disabledEvaluation = mkEvaluation { enable = false; };
+  withDesktop =
+    evaluation: options:
+    (evaluation.extendModules {
+      modules = [
+        { programs.paseo.enable = true; }
+        { programs.paseo = options; }
+      ];
+    }).config;
+  desktop = withDesktop disabledEvaluation { };
+  managed = withDesktop mainEvaluation { package = null; };
+  override = withDesktop mainEvaluation {
+    settings.daemon.manageBuiltInDaemon = true;
+    settings.updates.mode = "notify";
+  };
   inheritedEnvironmentEvaluation = mkEvaluation {
     inherit dataDir;
     extraPackages = [ pkgs.git ];
@@ -174,8 +189,22 @@ let
     '';
   emptyRunner = runner emptySettingsEnvironment emptySettingsCommand;
   mainRunner = runner mainEnvironment startCommand;
+  # Consumers can exercise activation with their own locked Home Manager.
+  desktopChecks = lib.optionalString (homeManager != null) (
+    pkgs.callPackage ./paseoDesktop.nix {
+      inherit homeManager paseoModule;
+      homeDirectory = "${dataDir}/desktop";
+    }
+  );
 
   commonAssertions = [
+    (desktop.home.packages == [ pkgs.paseo.desktop ])
+    (desktop.programs.paseo.settings == { updates.mode = "off"; })
+    (managed.home.packages == [ testPackage ])
+    (managed.programs.paseo.settings.updates.mode == "off")
+    (override.programs.paseo.settings.updates.mode == "off")
+    (managed.programs.paseo.settings.daemon.manageBuiltInDaemon == false)
+    override.programs.paseo.settings.daemon.manageBuiltInDaemon
     (mainConfig.home.packages == [ testPackage ])
     (mainConfig.home.sessionVariables.PASEO_HOME == dataDir)
     (environmentValue "PASEO_HOME" managedEnvironment == dataDir)
@@ -253,4 +282,4 @@ pkgs.runCommand "paseo-home-module-check" {
   EMPTY_RUNNER = "${emptyRunner}";
   MAIN_RUNNER = "${mainRunner}";
   EXPECTED_PATH = environmentValue "PATH" managedEnvironment;
-} (builtins.readFile ./paseoRuntime.sh)
+} (desktopChecks + builtins.readFile ./paseoRuntime.sh)
