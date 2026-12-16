@@ -68,7 +68,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@b97f05dcb019ddea06450a50ef6203d2fdc19fee # v31
-      - run: nix develop -c pre-commit run --all-files
+      - run: nix develop -c prek run --all-files
       - run: nix flake check --no-build
       - name: Build and launch Fury on macOS
         if: matrix.system == 'aarch64-darwin'
