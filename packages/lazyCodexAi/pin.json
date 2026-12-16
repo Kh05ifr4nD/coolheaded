@@ -1,8 +1,8 @@
 {
-  "version": "5.1.108",
+  "version": "5.1.130",
   "platformPackageHashes": {
-    "aarch64-darwin": "sha512-ESpFx4ZB/d51s0sDyAhTDyR/aoMLJHsdp/+8MydhIrBw/ZsZk2TNZxWKSHh7qRzvtZ1n5jNHRHEDT9zUdBEtaQ==",
-    "aarch64-linux": "sha512-ESpFx4ZB/d51s0sDyAhTDyR/aoMLJHsdp/+8MydhIrBw/ZsZk2TNZxWKSHh7qRzvtZ1n5jNHRHEDT9zUdBEtaQ==",
-    "x86_64-linux": "sha512-ESpFx4ZB/d51s0sDyAhTDyR/aoMLJHsdp/+8MydhIrBw/ZsZk2TNZxWKSHh7qRzvtZ1n5jNHRHEDT9zUdBEtaQ=="
+    "aarch64-darwin": "sha512-If4KOVe8LlTqAGL8aim9NCZvXQpnABo7+eM1MXkh/oF54v/lPrNFmaMgEtBpin/lBGt10IBg+ExS9kn27dSSHQ==",
+    "aarch64-linux": "sha512-If4KOVe8LlTqAGL8aim9NCZvXQpnABo7+eM1MXkh/oF54v/lPrNFmaMgEtBpin/lBGt10IBg+ExS9kn27dSSHQ==",
+    "x86_64-linux": "sha512-If4KOVe8LlTqAGL8aim9NCZvXQpnABo7+eM1MXkh/oF54v/lPrNFmaMgEtBpin/lBGt10IBg+ExS9kn27dSSHQ=="
   }
 }
