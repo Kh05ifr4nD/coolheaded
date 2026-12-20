@@ -131,7 +131,7 @@ jobs:
           printf '%s' "$NEW_VERSION" > "$ARTIFACT/newVersion"
           printf '%s' "$CHANGELOG" > "$ARTIFACT/changelog"
           printf '%s' "$FORMAT_EXPANDED" > "$ARTIFACT/formatExpanded"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-${{ matrix.kind }}-${{ matrix.name }}
           path: ${{ runner.temp }}/update-artifact
@@ -155,10 +155,10 @@ jobs:
       - uses: cachix/install-nix-action@b97f05dcb019ddea06450a50ef6203d2fdc19fee # v31
       - name: Compile trusted publisher
         run: >-
-          nix develop -c bun build --compile
+          nix shell --inputs-from . nixpkgs#bun -c bun build --compile
           --no-compile-autoload-dotenv --no-compile-autoload-bunfig
           --outfile "$RUNNER_TEMP/pull-request" .github/ci/update/pullRequest.ts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: update-${{ matrix.kind }}-${{ matrix.name }}
           path: ${{ runner.temp }}/update-artifact
@@ -217,9 +217,6 @@ jobs:
         name: Publish update
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GIT_CONFIG_COUNT: 1
-          GIT_CONFIG_KEY_0: core.hooksPath
-          GIT_CONFIG_VALUE_0: /dev/null
           UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/bunDependencies' }}
           UPDATE_BODY: ${{ matrix.kind == 'package' && format('Automated package update for {0} from {1} to {2}.', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || matrix.kind == 'flakeInput' && format('Automated flake input update for {0} from {1} to {2}.', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || '' }}
           UPDATE_LABELS: ${{ matrix.kind == 'package' && 'dependencies,automated,package' || matrix.kind == 'flakeInput' && 'dependencies,automated,flakeInput' || 'dependencies,automated,bunDependencies' }}
