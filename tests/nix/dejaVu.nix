@@ -95,6 +95,20 @@ let
   mcp = agents.deja-mcp;
   embed = agents.deja-embed.config;
   sync = agents.deja-sync.config;
+  scheduled =
+    overrides:
+    (evaluate {
+      program = jobs;
+      extra.programs.dejaVu = overrides;
+    }).launchd.agents;
+  shifted = scheduled {
+    embed.schedule.minute = 9;
+    sync.schedule.minute = 7;
+  };
+  custom = scheduled {
+    embed.schedule.hours = null;
+    sync.schedule.hours = [ 23 ];
+  };
   override =
     (evaluate {
       program = jobs // {
@@ -187,6 +201,18 @@ assert
     "sync"
   ];
 assert sync.StartCalendarInterval == { Minute = 30; };
+assert
+  shifted.deja-embed.config.StartCalendarInterval
+  == map (slot: slot // { Minute = 9; }) embed.StartCalendarInterval;
+assert shifted.deja-sync.config.StartCalendarInterval == { Minute = 7; };
+assert custom.deja-embed.config.StartCalendarInterval == { Minute = 0; };
+assert
+  custom.deja-sync.config.StartCalendarInterval == [
+    {
+      Hour = 23;
+      Minute = 30;
+    }
+  ];
 assert
   override.deja-mcp.config.ProgramArguments == [
     binary

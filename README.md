@@ -47,7 +47,7 @@ programs.dejaVu = {
 
 macOS 可分别启用 `mcp.enable`、`embed.enable` 和 `sync.enable`。通过 `deja mcp --connect` 连接 `mcp.socketPath`。如果由定时任务统一更新索引，可以设置 `mcp.disableAutoIndex`。
 
-同步任务通过 SSH 与 dejaVu 已登记的机器双向交换历史。可通过 `launchd.agents.deja-sync.config.StartCalendarInterval` 调整同步时间，通过 `launchd.agents.deja-embed.config.StartCalendarInterval` 调整嵌入时间。
+同步任务通过 SSH 与 dejaVu 已登记的机器双向交换历史。默认每小时第 30 分钟同步，每三小时整点生成嵌入。通过 `sync.schedule` 和 `embed.schedule` 设置 `minute` 和 `hours`，其中 `hours = null` 表示每小时运行。
 
 ## 相关项目
 
