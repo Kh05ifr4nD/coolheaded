@@ -31,6 +31,24 @@
 - aarch64-linux
 - x86_64-linux
 
+## dejaVu Home Manager 模块
+
+导入 `inputs.coolheaded.homeModules.dejaVu`，通过 `programs.dejaVu` 配置。
+
+```nix
+programs.dejaVu = {
+  enable = true;
+  package = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.deja-vu;
+  settings.embed.batch = 8;
+};
+```
+
+`settings` 为空时保留现有配置，`package = null` 适用于已通过其他途径安装的程序。请在运行时提供凭据，生成的 TOML 位于 Nix store。
+
+macOS 可分别启用 `mcp.enable`、`embed.enable` 和 `sync.enable`。通过 `deja mcp --connect` 连接 `mcp.socketPath`。如果由定时任务统一更新索引，可以设置 `mcp.disableAutoIndex`。
+
+同步任务通过 SSH 与 dejaVu 已登记的机器双向交换历史。可通过 `launchd.agents.deja-sync.config.StartCalendarInterval` 调整同步时间，通过 `launchd.agents.deja-embed.config.StartCalendarInterval` 调整嵌入时间。
+
 ## 相关项目
 
 - [llm-agents.nix](https://github.com/numtide/llm-agents.nix)：启发
