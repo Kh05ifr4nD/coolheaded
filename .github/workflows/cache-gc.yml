@@ -27,10 +27,10 @@ jobs:
     runs-on: ubuntu-24.04
     environment: cache-publish
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@6318fe6cd5deb648d66c8525c509e1bf68284989 # v31
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Run GC unit tests
         run: nix shell --inputs-from . nixpkgs#bun -c bun test ./.github/cache/gc.test.ts
       - name: Run Cloudflare R2 Nix cache GC
