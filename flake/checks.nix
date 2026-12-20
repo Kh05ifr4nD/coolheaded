@@ -49,9 +49,12 @@ let
   checkNames = checkNameState.seen;
   duplicateCheckNames = lib.unique checkNameState.duplicates;
   packageVsCheckNames = lib.intersectLists (builtins.attrNames packages) checkNames;
-  builtinCheckConflicts = lib.intersectLists [ "bunDependencies" "evaluation" "paseoHomeModule" ] (
-    builtins.attrNames packages ++ checkNames
-  );
+  builtinCheckConflicts = lib.intersectLists [
+    "bunDependencies"
+    "dejaVuHomeModule"
+    "evaluation"
+    "paseoHomeModule"
+  ] (builtins.attrNames packages ++ checkNames);
   packageChecks = lib.foldl' (merged: { checks, ... }: merged // checks) { } packageCheckOutputs;
   bunDependencies = import ./bunDependencies.nix { inherit pkgs; };
   evaluation = import ./evaluation.nix {
@@ -62,6 +65,7 @@ let
       pkgs
       ;
   };
+  dejaVuHomeModule = import ../tests/nix/dejaVu.nix { inherit lib pkgs; };
   paseoHomeModule = import ../tests/nix/paseo.nix { inherit lib pkgs; };
 in
 if incompleteLicenseMetadataNames != [ ] then
@@ -73,4 +77,13 @@ else if packageVsCheckNames != [ ] then
 else if builtinCheckConflicts != [ ] then
   throw "built-in check name conflicts: ${lib.concatStringsSep ", " builtinCheckConflicts}"
 else
-  packages // packageChecks // { inherit bunDependencies evaluation paseoHomeModule; }
+  packages
+  // packageChecks
+  // {
+    inherit
+      bunDependencies
+      dejaVuHomeModule
+      evaluation
+      paseoHomeModule
+      ;
+  }
