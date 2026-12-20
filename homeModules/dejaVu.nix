@@ -24,7 +24,20 @@ let
     };
     WorkingDirectory = home;
   };
-  scheduledAgent = command: calendar: extraConfig: {
+  scheduleOptions = hours: minute: {
+    hours = lib.mkOption {
+      type = lib.types.nullOr (lib.types.nonEmptyListOf (lib.types.ints.between 0 23));
+      default = hours;
+      description = "Local hours when the job runs. Set to null to run every hour.";
+    };
+
+    minute = lib.mkOption {
+      type = lib.types.ints.between 0 59;
+      default = minute;
+      description = "Minute of each scheduled hour when the job runs.";
+    };
+  };
+  scheduledAgent = command: schedule: extraConfig: {
     enable = true;
     config =
       agentConfig
@@ -35,7 +48,15 @@ let
           deja
           command
         ];
-        StartCalendarInterval = lib.mkDefault calendar;
+        StartCalendarInterval = lib.mkDefault (
+          if schedule.hours == null then
+            { Minute = schedule.minute; }
+          else
+            map (hour: {
+              Hour = hour;
+              Minute = schedule.minute;
+            }) (lib.unique schedule.hours)
+        );
       }
       // extraConfig;
   };
@@ -80,8 +101,15 @@ in
       };
     };
 
-    embed.enable = lib.mkEnableOption "the macOS embedding job, every three hours by default";
-    sync.enable = lib.mkEnableOption "hourly bidirectional synchronization with registered SSH peers on macOS";
+    embed = {
+      enable = lib.mkEnableOption "the macOS embedding job";
+      schedule = scheduleOptions (lib.genList (hour: hour * 3) 8) 0;
+    };
+
+    sync = {
+      enable = lib.mkEnableOption "bidirectional synchronization with registered SSH peers on macOS";
+      schedule = scheduleOptions null 30;
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -117,13 +145,12 @@ in
       };
 
       deja-embed = lib.mkIf cfg.embed.enable (
-        scheduledAgent "embed" (lib.genList (i: {
-          Hour = i * 3;
-          Minute = 0;
-        }) 8) { StandardErrorPath = "${home}/Library/Logs/deja-embed.log"; }
+        scheduledAgent "embed" cfg.embed.schedule {
+          StandardErrorPath = "${home}/Library/Logs/deja-embed.log";
+        }
       );
 
-      deja-sync = lib.mkIf cfg.sync.enable (scheduledAgent "sync" { Minute = 30; } { });
+      deja-sync = lib.mkIf cfg.sync.enable (scheduledAgent "sync" cfg.sync.schedule { });
     };
   };
 }
