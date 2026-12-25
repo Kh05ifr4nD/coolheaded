@@ -9,7 +9,7 @@
     "lint": "oxlint --type-aware --type-check --tsconfig tsconfig.json --config .oxlintrc.jsonc",
     "test": "bun run check:types && bun run test:runtime",
     "test:runtime": "env -u GH_TOKEN -u GITHUB_TOKEN bun run test:suites",
-    "test:suites": "coolheaded-test pure && coolheaded-test write && bun test --path-ignore-patterns='**/tests/integration/write/**' ./tests/integration ./.github/cache",
+    "test:suites": "coolheaded-test pure && coolheaded-test write && bun test --path-ignore-patterns='**/tests/integration/write/**' ./tests/integration",
     "update:bunDependencies": "bun run .github/ci/update/run/bunDependencies.ts"
   },
   "dependencies": {

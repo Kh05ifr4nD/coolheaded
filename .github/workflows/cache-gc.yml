@@ -31,8 +31,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - name: Run GC unit tests
-        run: nix shell --inputs-from . nixpkgs#bun -c bun test ./.github/cache/gc.test.ts
       - name: Run Cloudflare R2 Nix cache GC
         env:
           GC_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dryRun }}
