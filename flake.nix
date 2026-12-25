@@ -39,10 +39,10 @@
   outputs =
     inputs@{
       nixpkgs,
-      pyprojectBuildSystems,
-      pyprojectNix,
+      pyprojectBuildSystems ? null,
+      pyprojectNix ? null,
       self,
-      uv2nix,
+      uv2nix ? null,
       ...
     }:
     let

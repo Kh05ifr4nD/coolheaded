@@ -1,0 +1,21 @@
+{
+  "components": {
+    "cargo": {
+      "aarch64-darwin": "sha256-ysP1BxdzvOKDVH1wd8ZQN2LUFvMOr2z9sPynZkvRiH8=",
+      "aarch64-linux": "sha256-wZlt8YfeaKO2N6IRQkrReYjHju1IMZkGczMIHziYnuk=",
+      "x86_64-linux": "sha256-8KgffqLjI46F+ts7n1vAMRHtNoaXoE3TUFZ/btg21jg="
+    },
+    "rust-std": {
+      "aarch64-darwin": "sha256-gJWhsppOqMySM1FaR6rMdwjC/3mlubkUJCzk3/Fie4Q=",
+      "aarch64-linux": "sha256-DTEzSSywY+VAc0WPBdxZ1+wFqUT2lC9HhUtq73S27CY=",
+      "x86_64-linux": "sha256-J8b/jOfWqWjcmMdODCFKkqHnth18KwJxiQQLxkmkvcE="
+    },
+    "rustc": {
+      "aarch64-darwin": "sha256-SKSZZWTBq8pMwSf7bEoHT6PzClpOKFQTUkEFB92ZQgE=",
+      "aarch64-linux": "sha256-HBlcZCcE4p2Qj3hOTfaz/ZC8eS+KyKGyIrHfo2yPnkA=",
+      "x86_64-linux": "sha256-6Ojwp52iOnUmrqNPLaWeluqPUeTvXlo4MfcfQeY6SV4="
+    }
+  },
+  "date": "2026-11-27",
+  "version": "1.100.1"
+}

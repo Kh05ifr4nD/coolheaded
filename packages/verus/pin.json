@@ -1,0 +1,10 @@
+{
+  "version": "2026.12.20",
+  "binaryVersion": "0.2026.12.20.7c69201",
+  "rev": "7c69201",
+  "platformPackageHashes": {
+    "aarch64-darwin": "sha256-K00XNpyOjhnSBFXNqKwFdoXA8HNUg+qWT5n0x7pWYnw=",
+    "aarch64-linux": "sha256-Vqfo4GXoa4+wUy9VQ8cpAGH4yGsHiNFd+LaosfIruKo=",
+    "x86_64-linux": "sha256-6trvF5I0Pnu4wiDWNBHSKNiYCF9aZrynnhV1TPRDs2U="
+  }
+}
