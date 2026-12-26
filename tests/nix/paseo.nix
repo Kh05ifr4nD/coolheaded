@@ -34,7 +34,7 @@ let
     inherit dataDir settings;
     environment = {
       NODE_ENV = "user-defined";
-      PASEO_TEST_ENV = "coordinated";
+      PASEO_TEST_ENV = ''100% "$HOME" = literal'';
     };
     extraPackages = [ pkgs.git ];
     hostnames = [
@@ -110,7 +110,9 @@ let
   platformEnvironment =
     evaluation:
     if isLinux then
-      evaluation.config.systemd.user.services.paseo.Service.Environment
+      map (
+        entry: builtins.fromJSON (builtins.unsafeDiscardStringContext entry)
+      ) evaluation.config.systemd.user.services.paseo.Service.Environment
     else
       lib.mapAttrsToList (
         name: value: "${name}=${value}"
@@ -149,10 +151,13 @@ let
     (environmentValue "PASEO_HOME" managedEnvironment == dataDir)
     (environmentValue "PASEO_NODE_ENV" managedEnvironment == "production")
     (environmentValue "NODE_ENV" managedEnvironment == "user-defined")
-    (environmentValue "PASEO_TEST_ENV" managedEnvironment == "coordinated")
+    (
+      environmentValue "PASEO_TEST_ENV" managedEnvironment
+      == (if isLinux then ''100%% "$HOME" = literal'' else ''100% "$HOME" = literal'')
+    )
     (environmentValue "PASEO_LISTEN" managedEnvironment == "[::]:6767")
     (findEnvironment "PASEO_LISTEN" nativeEnvironment == "")
-    (environmentValue "PASEO_RELAY_ENABLED" nativeEnvironment == "false")
+    (findEnvironment "PASEO_RELAY_ENABLED" nativeEnvironment == "")
     (environmentValue "PASEO_HOSTNAMES" managedEnvironment == ".example.com,localhost.test")
     (environmentValue "PASEO_RELAY_ENABLED" managedEnvironment == "false")
     (environmentValue "PASEO_RELAY_ENABLED" remoteEnvironment == "true")

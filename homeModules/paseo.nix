@@ -70,26 +70,30 @@ let
       "/sbin"
     ]
   );
+  relaySettings = cfg.settings.daemon.relay or { };
+  remoteRelay = cfg.relay.enable && cfg.relay.mode == "remote";
   serviceEnvironment = {
     PASEO_NODE_ENV = "production";
     PASEO_HOME = cfg.dataDir;
-    PASEO_RELAY_ENABLED = lib.boolToString cfg.relay.enable;
     PATH = providerPath;
   }
   // lib.optionalAttrs (!(cfg.settings ? daemon.listen)) {
     PASEO_LISTEN = endpoint cfg.listenAddress cfg.port;
   }
+  // lib.optionalAttrs (cfg.relay.enable != (relaySettings.enabled or null)) {
+    PASEO_RELAY_ENABLED = lib.boolToString cfg.relay.enable;
+  }
   // lib.optionalAttrs (cfg.hostnames == true) { PASEO_HOSTNAMES = "true"; }
   // lib.optionalAttrs (lib.isList cfg.hostnames && cfg.hostnames != [ ]) {
     PASEO_HOSTNAMES = lib.concatStringsSep "," cfg.hostnames;
   }
-  // lib.optionalAttrs (cfg.relay.enable && cfg.relay.mode == "remote") {
+  // lib.optionalAttrs remoteRelay {
     PASEO_RELAY_ENDPOINT = endpoint cfg.relay.host cfg.relay.port;
-    PASEO_RELAY_USE_TLS = if cfg.relay.useTls then "true" else "false";
+    PASEO_RELAY_USE_TLS = lib.boolToString cfg.relay.useTls;
   }
-  // lib.optionalAttrs (
-    cfg.relay.enable && cfg.relay.mode == "remote" && cfg.relay.publicUseTls != null
-  ) { PASEO_RELAY_PUBLIC_USE_TLS = if cfg.relay.publicUseTls then "true" else "false"; }
+  // lib.optionalAttrs (remoteRelay && cfg.relay.publicUseTls != null) {
+    PASEO_RELAY_PUBLIC_USE_TLS = lib.boolToString cfg.relay.publicUseTls;
+  }
   // cfg.environment;
   server = "${cfg.package}/bin/paseo-server";
 in
@@ -188,7 +192,7 @@ in
     relay = {
       enable = lib.mkOption {
         type = lib.types.bool;
-        default = cfg.settings.daemon.relay.enabled or true;
+        default = relaySettings.enabled or true;
         defaultText = lib.literalExpression "config.services.paseo.settings.daemon.relay.enabled or true";
         description = ''
           Whether to enable relay-based remote access. An explicit value
@@ -224,7 +228,7 @@ in
 
       useTls = lib.mkOption {
         type = lib.types.bool;
-        default = cfg.settings.daemon.relay.useTls or true;
+        default = relaySettings.useTls or true;
         defaultText = lib.literalExpression "config.services.paseo.settings.daemon.relay.useTls or true";
         description = "Whether the daemon-to-relay connection uses TLS in remote mode.";
       };
@@ -251,7 +255,7 @@ in
             message = "`services.paseo.dataDir` must be an absolute path";
           }
           {
-            assertion = !(cfg.relay.enable && cfg.relay.mode == "remote" && cfg.relay.host == "");
+            assertion = remoteRelay -> cfg.relay.host != "";
             message = "`services.paseo.relay.host` is required when relay mode is remote";
           }
           {
@@ -278,7 +282,9 @@ in
           };
 
           Service = {
-            Environment = lib.mapAttrsToList (name: value: "${name}=${value}") serviceEnvironment;
+            Environment = lib.mapAttrsToList (
+              name: value: lib.replaceStrings [ "%" ] [ "%%" ] (builtins.toJSON "${name}=${value}")
+            ) serviceEnvironment;
             ExecStart = server;
             KillSignal = "SIGTERM";
             Restart = "on-failure";
