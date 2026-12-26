@@ -66,8 +66,8 @@ in
         at activation. Desktop can edit the file. Declared values and module
         defaults take precedence on each activation. Restart Desktop to reload changes.
 
-        Home Manager sets `updates.mode` to `"off"` on every activation,
-        including when {option}`programs.paseo.package` is null.
+        `updates.mode` defaults to `"off"`, including when
+        {option}`programs.paseo.package` is null.
 
         Enabling {option}`services.paseo.enable` sets `daemon.manageBuiltInDaemon`
         to false by default. Set it to true to resume management in Desktop
@@ -80,7 +80,7 @@ in
     home.packages = mkIf (cfg.package != null) [ cfg.package ];
 
     programs.paseo.settings = {
-      updates.mode = lib.mkForce "off";
+      updates.mode = lib.mkDefault "off";
       daemon = mkIf config.services.paseo.enable { manageBuiltInDaemon = lib.mkDefault false; };
     };
 

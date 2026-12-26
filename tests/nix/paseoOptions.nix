@@ -64,6 +64,10 @@
               type = lib.types.str;
               default = "user";
             };
+            restartTriggers = lib.mkOption {
+              type = lib.types.listOf lib.types.package;
+              default = [ ];
+            };
             config = lib.mkOption {
               type = lib.types.attrsOf lib.types.raw;
               default = { };

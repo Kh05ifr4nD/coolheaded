@@ -9,15 +9,9 @@ let
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   homeDirectory = if isDarwin then "/Users/paseo-test" else "/home/paseo-test";
-  dataDir = "/tmp/paseo-home-module-${
-    builtins.substring 0 12 (
-      builtins.hashString "sha256" "${pkgs.stdenv.hostPlatform.system}:${builtins.hashFile "sha256" module}:${builtins.hashFile "sha256" ./paseo.nix}:${builtins.hashFile "sha256" ./paseoOptions.nix}:${builtins.hashFile "sha256" ./paseoRuntime.sh}"
-    )
-  } space's test";
-  settings.version = 1;
-  settings.daemon.mcp.enabled = true;
-  settings.daemon.mcp.injectIntoAgents = false;
-  settingsFile = (pkgs.formats.json { }).generate "paseo-config.json" settings;
+  dataDir = "${homeDirectory}/Paseo Data";
+  settings.agents.resumeOnStartup = true;
+  server = "${pkgs.paseo}/bin/paseo-server";
   paseoModule = import module { };
 
   mkEvaluation =
@@ -30,7 +24,6 @@ let
         {
           services.paseo = {
             enable = true;
-            package = testPackage;
           }
           // configuration;
         }
@@ -41,7 +34,7 @@ let
     inherit dataDir settings;
     environment = {
       NODE_ENV = "user-defined";
-      PASEO_TEST_ENV = "coordinated";
+      PASEO_TEST_ENV = ''100% "$HOME" = literal'';
     };
     extraPackages = [ pkgs.git ];
     hostnames = [
@@ -51,10 +44,13 @@ let
     listenAddress = "::";
     relay.enable = false;
   };
-  emptySettingsEvaluation = mkEvaluation {
-    inherit dataDir;
-    relay.enable = false;
-  };
+  emptySettingsEvaluation = mkEvaluation { };
+  nativeEnvironment = platformEnvironment (mkEvaluation {
+    settings.daemon = {
+      listen = "[::1]:1234,127.0.0.1:5678";
+      relay.enabled = false;
+    };
+  });
   disabledEvaluation = mkEvaluation { enable = false; };
   withDesktop =
     evaluation: options:
@@ -114,7 +110,9 @@ let
   platformEnvironment =
     evaluation:
     if isLinux then
-      evaluation.config.systemd.user.services.paseo.Service.Environment
+      map (
+        entry: builtins.fromJSON (builtins.unsafeDiscardStringContext entry)
+      ) evaluation.config.systemd.user.services.paseo.Service.Environment
     else
       lib.mapAttrsToList (
         name: value: "${name}=${value}"
@@ -128,90 +126,38 @@ let
   inheritedPath = environmentValue "PATH" (platformEnvironment inheritedEnvironmentEvaluation);
   isolatedPath = environmentValue "PATH" (platformEnvironment isolatedEnvironmentEvaluation);
   mainConfig = mainEvaluation.config;
-  mainService =
-    if isLinux then mainConfig.systemd.user.services.paseo else mainConfig.launchd.agents.paseo;
-  startCommand =
-    if isLinux then
-      mainService.Service.ExecStart
-    else
-      builtins.head mainService.config.ProgramArguments;
-  emptySettingsCommand =
-    if isLinux then
-      emptySettingsEvaluation.config.systemd.user.services.paseo.Service.ExecStart
-    else
-      builtins.head emptySettingsEvaluation.config.launchd.agents.paseo.config.ProgramArguments;
-  shellExports =
-    environment:
-    lib.concatStringsSep "\n" (
-      lib.mapAttrsToList (name: value: "export ${name}=${lib.escapeShellArg value}") environment
-    );
-  testPackage = pkgs.runCommand "paseo-server-fixture" { } ''
-    mkdir -p "$out/bin"
-    cat >"$out/bin/paseo-server" <<'EOF'
-    #!${pkgs.runtimeShell}
-    set -eu
-    printf '%s\n' "$#" >"$PASEO_HOME/fixture-argv-count"
-    printf '%s\n' "$@" >"$PASEO_HOME/fixture-argv"
-    printf '%s\n' "''${PASEO_NODE_ENV-}" >"$PASEO_HOME/fixture-node-env"
-    printf '%s\n' "''${NODE_ENV-}" >"$PASEO_HOME/fixture-node-env-override"
-    printf '%s\n' "''${PASEO_TEST_ENV-}" >"$PASEO_HOME/fixture-custom-env"
-    printf '%s\n' "$PATH" >"$PASEO_HOME/fixture-path"
-    if [ -f "$PASEO_HOME/config.json" ]; then
-      ${pkgs.coreutils}/bin/cat "$PASEO_HOME/config.json" >"$PASEO_HOME/fixture-config.json"
-    fi
-    EOF
-    chmod +x "$out/bin/paseo-server"
-  '';
-  environmentMap =
+  serviceFor =
     evaluation:
     if isLinux then
-      builtins.listToAttrs (
-        map (
-          entry:
-          let
-            parts = lib.splitString "=" entry;
-          in
-          {
-            name = builtins.unsafeDiscardStringContext (builtins.head parts);
-            value = lib.concatStringsSep "=" (builtins.tail parts);
-          }
-        ) (platformEnvironment evaluation)
-      )
+      evaluation.config.systemd.user.services.paseo
     else
-      evaluation.config.launchd.agents.paseo.config.EnvironmentVariables;
-  mainEnvironment = environmentMap mainEvaluation;
-  emptySettingsEnvironment = environmentMap emptySettingsEvaluation;
-  runner =
-    environment: command:
-    pkgs.writeShellScript "paseo-test-runner" ''
-      ${shellExports environment}
-      exec ${command}
-    '';
-  emptyRunner = runner emptySettingsEnvironment emptySettingsCommand;
-  mainRunner = runner mainEnvironment startCommand;
-  # Consumers can exercise activation with their own locked Home Manager.
-  desktopChecks = lib.optionalString (homeManager != null) (
-    pkgs.callPackage ./paseoDesktop.nix {
-      inherit homeManager paseoModule;
-      homeDirectory = "${dataDir}/desktop";
-    }
-  );
+      evaluation.config.launchd.agents.paseo;
+  triggersFor = service: if isLinux then service.Unit.X-Restart-Triggers else service.restartTriggers;
+  mainService = serviceFor mainEvaluation;
+  triggers = triggersFor mainService;
 
   commonAssertions = [
     (desktop.home.packages == [ pkgs.paseo.desktop ])
     (desktop.programs.paseo.settings == { updates.mode = "off"; })
-    (managed.home.packages == [ testPackage ])
+    (managed.home.packages == [ pkgs.paseo ])
     (managed.programs.paseo.settings.updates.mode == "off")
-    (override.programs.paseo.settings.updates.mode == "off")
+    (override.programs.paseo.settings.updates.mode == "notify")
     (managed.programs.paseo.settings.daemon.manageBuiltInDaemon == false)
     override.programs.paseo.settings.daemon.manageBuiltInDaemon
-    (mainConfig.home.packages == [ testPackage ])
+    (mainConfig.home.packages == [ pkgs.paseo ])
     (mainConfig.home.sessionVariables.PASEO_HOME == dataDir)
+    (builtins.length triggers == 1)
+    (triggersFor (serviceFor emptySettingsEvaluation) == [ ])
     (environmentValue "PASEO_HOME" managedEnvironment == dataDir)
     (environmentValue "PASEO_NODE_ENV" managedEnvironment == "production")
     (environmentValue "NODE_ENV" managedEnvironment == "user-defined")
-    (environmentValue "PASEO_TEST_ENV" managedEnvironment == "coordinated")
+    (
+      environmentValue "PASEO_TEST_ENV" managedEnvironment
+      == (if isLinux then ''100%% "$HOME" = literal'' else ''100% "$HOME" = literal'')
+    )
     (environmentValue "PASEO_LISTEN" managedEnvironment == "[::]:6767")
+    (findEnvironment "PASEO_LISTEN" nativeEnvironment == "")
+    (findEnvironment "PASEO_RELAY_ENABLED" nativeEnvironment == "")
     (environmentValue "PASEO_HOSTNAMES" managedEnvironment == ".example.com,localhost.test")
     (environmentValue "PASEO_RELAY_ENABLED" managedEnvironment == "false")
     (environmentValue "PASEO_RELAY_ENABLED" remoteEnvironment == "true")
@@ -247,13 +193,12 @@ let
         service = mainService;
       in
       [
-        (service.Unit.X-Restart-Triggers == [ settingsFile ])
+        (service.Service.ExecStart == server)
         (service.Service.KillSignal == "SIGTERM")
         (service.Service.Restart == "on-failure")
         (service.Service.RestartSec == 5)
         (service.Service.TimeoutStopSec == 15)
         (service.Install.WantedBy == [ "default.target" ])
-        (emptySettingsEvaluation.config.systemd.user.services.paseo.Unit.X-Restart-Triggers == [ ])
       ]
     else if isDarwin then
       let
@@ -263,9 +208,8 @@ let
         agent.enable
         (agent.domain == "user")
         (!agent.config.KeepAlive.SuccessfulExit)
-        (agent.config.ProcessType == "Background")
-        (builtins.length agent.config.ProgramArguments == 1)
-        (lib.hasSuffix "/bin/paseo-start" (builtins.head agent.config.ProgramArguments))
+        (!(agent.config ? ProcessType))
+        (agent.config.ProgramArguments == [ server ])
         agent.config.RunAtLoad
         (agent.config.ThrottleInterval == 5)
       ]
@@ -273,13 +217,17 @@ let
       [ false ];
 in
 assert lib.all (assertion: assertion) (commonAssertions ++ platformAssertions);
-pkgs.runCommand "paseo-home-module-check" {
-  nativeBuildInputs = [
-    pkgs.coreutils
-    pkgs.jq
-  ];
-  PASEO_HOME = dataDir;
-  EMPTY_RUNNER = "${emptyRunner}";
-  MAIN_RUNNER = "${mainRunner}";
-  EXPECTED_PATH = environmentValue "PATH" managedEnvironment;
-} (desktopChecks + builtins.readFile ./paseoRuntime.sh)
+pkgs.runCommand "paseo-home-module-check"
+  {
+    nativeBuildInputs = [ pkgs.jq ];
+    expected = builtins.toJSON settings;
+  }
+  ''
+    jq -e --argjson expected "$expected" '. == $expected' ${builtins.head triggers}
+    ${lib.optionalString (homeManager != null) (
+      pkgs.callPackage ./paseoActivation.nix {
+        inherit homeManager paseoModule;
+      }
+    )}
+    cp ${builtins.head triggers} "$out"
+  ''

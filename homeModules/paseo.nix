@@ -10,7 +10,28 @@
 let
   cfg = config.services.paseo;
   jsonFormat = pkgs.formats.json { };
-  settingsFile = jsonFormat.generate "paseo-config.json" cfg.settings;
+  staticSettings = jsonFormat.generate "paseo-config.json" cfg.settings;
+  restartTriggers = lib.optional (cfg.settings != { }) staticSettings;
+  mergeSettings = lib.hm.generators.mkImpureConfigMerger {
+    inherit pkgs staticSettings;
+    format = "json";
+    path = "${cfg.dataDir}/config.json";
+    mode = "600";
+    applyModeToExisting = true;
+    empty = "{}";
+    jqOperation = ''
+      def changedVariant($path):
+        ($static | getpath($path)) as $next
+        | select($next != null and $next != ($dynamic | getpath($path)))
+        | $path[:-1];
+      ($dynamic | delpaths([
+        changedVariant(["agents", "skills", "selection", "mode"]),
+        changedVariant(["features", "dictation", "stt", "provider"]),
+        changedVariant(["features", "voiceMode", "stt", "provider"]),
+        changedVariant(["features", "voiceMode", "tts", "provider"])
+      ])) * $static
+    '';
+  };
   endpoint =
     address: port:
     "${
@@ -49,44 +70,32 @@ let
       "/sbin"
     ]
   );
+  relaySettings = cfg.settings.daemon.relay or { };
+  remoteRelay = cfg.relay.enable && cfg.relay.mode == "remote";
   serviceEnvironment = {
     PASEO_NODE_ENV = "production";
     PASEO_HOME = cfg.dataDir;
-    PASEO_LISTEN = endpoint cfg.listenAddress cfg.port;
-    PASEO_RELAY_ENABLED = lib.boolToString cfg.relay.enable;
     PATH = providerPath;
+  }
+  // lib.optionalAttrs (!(cfg.settings ? daemon.listen)) {
+    PASEO_LISTEN = endpoint cfg.listenAddress cfg.port;
+  }
+  // lib.optionalAttrs (cfg.relay.enable != (relaySettings.enabled or null)) {
+    PASEO_RELAY_ENABLED = lib.boolToString cfg.relay.enable;
   }
   // lib.optionalAttrs (cfg.hostnames == true) { PASEO_HOSTNAMES = "true"; }
   // lib.optionalAttrs (lib.isList cfg.hostnames && cfg.hostnames != [ ]) {
     PASEO_HOSTNAMES = lib.concatStringsSep "," cfg.hostnames;
   }
-  // lib.optionalAttrs (cfg.relay.enable && cfg.relay.mode == "remote") {
+  // lib.optionalAttrs remoteRelay {
     PASEO_RELAY_ENDPOINT = endpoint cfg.relay.host cfg.relay.port;
-    PASEO_RELAY_USE_TLS = if cfg.relay.useTls then "true" else "false";
+    PASEO_RELAY_USE_TLS = lib.boolToString cfg.relay.useTls;
   }
-  // lib.optionalAttrs (
-    cfg.relay.enable && cfg.relay.mode == "remote" && cfg.relay.publicUseTls != null
-  ) { PASEO_RELAY_PUBLIC_USE_TLS = if cfg.relay.publicUseTls then "true" else "false"; }
+  // lib.optionalAttrs (remoteRelay && cfg.relay.publicUseTls != null) {
+    PASEO_RELAY_PUBLIC_USE_TLS = lib.boolToString cfg.relay.publicUseTls;
+  }
   // cfg.environment;
-  serverArguments = [
-    "${cfg.package}/bin/paseo-server"
-  ]
-  ++ lib.optional (!cfg.relay.enable) "--no-relay";
-  startScript = pkgs.writeShellApplication {
-    name = "paseo-start";
-    text = ''
-      ${pkgs.coreutils}/bin/install -d -m 0700 -- ${lib.escapeShellArg cfg.dataDir}
-      ${lib.optionalString (cfg.settings != { }) ''
-        configFile="$(${pkgs.coreutils}/bin/mktemp ${lib.escapeShellArg "${cfg.dataDir}/.config.json.XXXXXX"})"
-        trap '${pkgs.coreutils}/bin/rm -f -- "$configFile"' EXIT
-        ${pkgs.coreutils}/bin/install -m 0600 -- ${settingsFile} "$configFile"
-        ${pkgs.coreutils}/bin/mv -fT -- "$configFile" ${lib.escapeShellArg "${cfg.dataDir}/config.json"}
-        trap - EXIT
-      ''}
-      exec ${lib.escapeShellArgs serverArguments}
-    '';
-  };
-  startCommand = "${startScript}/bin/paseo-start";
+  server = "${cfg.package}/bin/paseo-server";
 in
 {
   imports = [
@@ -114,27 +123,13 @@ in
       type = lib.types.attrsOf jsonFormat.type;
       default = { };
       description = ''
-        Declarative content for {file}`$PASEO_HOME/config.json`. The daemon
-        receives a writable regular file atomically replaced from these
-        settings before every service start.
+        Settings merged into {file}`$PASEO_HOME/config.json` at activation.
+        Declared values take precedence. Changing a speech provider or skill
+        selection mode replaces that object. Empty settings leave the file untouched.
 
-        Runtime mutations made by the CLI or app are overwritten on the next
-        restart. Manage the file through this option or through Paseo, not
-        both. Leave this option empty to let Paseo own the file completely.
-        Do not put secrets here because Nix stores option values in the
-        world-readable store.
-
-        The schema is PersistedConfigSchema in Paseo's
-        packages/server/src/server/persisted-config.ts.
+        Keep secrets out of this option. Its contents enter the Nix store.
       '';
-      example = lib.literalExpression ''
-        {
-          daemon.mcp = {
-            enabled = true;
-            injectIntoAgents = false;
-          };
-        }
-      '';
+      example.agents.resumeOnStartup = true;
     };
 
     environment = lib.mkOption {
@@ -185,24 +180,23 @@ in
     listenAddress = lib.mkOption {
       type = lib.types.str;
       default = "127.0.0.1";
-      description = "Address for the Paseo daemon to bind to.";
+      description = "Bind address used when settings.daemon.listen is unset.";
     };
 
     port = lib.mkOption {
       type = lib.types.port;
       default = 6767;
-      description = "Port for the Paseo daemon to listen on.";
+      description = "Port used when settings.daemon.listen is unset.";
     };
 
     relay = {
       enable = lib.mkOption {
         type = lib.types.bool;
-        default = true;
+        default = relaySettings.enabled or true;
+        defaultText = lib.literalExpression "config.services.paseo.settings.daemon.relay.enabled or true";
         description = ''
-          Whether to enable relay-based remote access. When false, Paseo runs
-          with --no-relay and accepts only direct connections. This option
-          takes precedence over daemon.relay.enabled in settings or the
-          runtime configuration file.
+          Whether to enable relay-based remote access. An explicit value
+          overrides the relay setting in {file}`config.json`.
         '';
       };
 
@@ -234,7 +228,8 @@ in
 
       useTls = lib.mkOption {
         type = lib.types.bool;
-        default = true;
+        default = relaySettings.useTls or true;
+        defaultText = lib.literalExpression "config.services.paseo.settings.daemon.relay.useTls or true";
         description = "Whether the daemon-to-relay connection uses TLS in remote mode.";
       };
 
@@ -260,7 +255,7 @@ in
             message = "`services.paseo.dataDir` must be an absolute path";
           }
           {
-            assertion = !(cfg.relay.enable && cfg.relay.mode == "remote" && cfg.relay.host == "");
+            assertion = remoteRelay -> cfg.relay.host != "";
             message = "`services.paseo.relay.host` is required when relay mode is remote";
           }
           {
@@ -273,6 +268,9 @@ in
         home = {
           packages = [ cfg.package ];
           sessionVariables.PASEO_HOME = cfg.dataDir;
+          activation.paseoSettings = lib.mkIf (cfg.settings != { }) (
+            lib.hm.dag.entryBetween [ "reloadSystemd" "setupLaunchAgents" ] [ "linkGeneration" ] mergeSettings
+          );
         };
       }
 
@@ -280,12 +278,14 @@ in
         systemd.user.services.paseo = {
           Unit = {
             Description = "Paseo headless daemon";
-            X-Restart-Triggers = lib.optional (cfg.settings != { }) settingsFile;
+            X-Restart-Triggers = restartTriggers;
           };
 
           Service = {
-            Environment = lib.mapAttrsToList (name: value: "${name}=${value}") serviceEnvironment;
-            ExecStart = lib.escapeShellArgs [ startCommand ];
+            Environment = lib.mapAttrsToList (
+              name: value: lib.replaceStrings [ "%" ] [ "%%" ] (builtins.toJSON "${name}=${value}")
+            ) serviceEnvironment;
+            ExecStart = server;
             KillSignal = "SIGTERM";
             Restart = "on-failure";
             RestartSec = 5;
@@ -300,11 +300,11 @@ in
         launchd.agents.paseo = {
           enable = true;
           domain = lib.mkDefault "user";
+          inherit restartTriggers;
           config = {
             EnvironmentVariables = serviceEnvironment;
             KeepAlive.SuccessfulExit = false;
-            ProcessType = "Background";
-            ProgramArguments = [ startCommand ];
+            ProgramArguments = [ server ];
             RunAtLoad = true;
             ThrottleInterval = 5;
           };
