@@ -29,7 +29,7 @@ async function packageOutputs(system: string): Promise<PackageOutputs> {
       let
         license = pkg.meta.license or [];
         licenses = if builtins.isList license then license else [license];
-      in if licenses != [] && builtins.all (l: l.redistributable or false) licenses
+      in if (pkg.passthru.allowNonCommercialCache or false) || (licenses != [] && builtins.all (l: l.redistributable or false) licenses)
         then map (name: builtins.unsafeDiscardStringContext (builtins.getAttr name pkg).outPath) (pkg.meta.outputsToInstall or pkg.outputs)
         else null)`
   ]);
