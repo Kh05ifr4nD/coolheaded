@@ -28,8 +28,11 @@ else
           "mineru[torch,full]==${pin.version}"
           "mineru-vl-utils[mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'"
         ];
-        # MLX 0.33 dropped macOS 14 wheels and requires the matching mlx-metal version.
-        constraintDependencies = [ "mlx<0.33; sys_platform == 'darwin'" ];
+        # MLX 0.33 and OpenCV 5.1 require macOS 15 or newer for their arm64 wheels.
+        constraintDependencies = [
+          "mlx<0.33; sys_platform == 'darwin'"
+          "opencv-python<5.1; sys_platform == 'darwin'"
+        ];
         extraBuildDependencies = {
           jieba = [ "setuptools" ];
         };
@@ -82,6 +85,7 @@ else
           require("torchvision")
           require("transformers")
           require("vllm")
+          importlib.import_module("cv2")
           importlib.import_module("torch")
           from mineru.model.vlm.engine_utils import ensure_vllm_transformers_compatibility
 
@@ -136,11 +140,6 @@ else
           flashinfer-python = oldAttrs: {
             postInstall = (oldAttrs.postInstall or "") + ''
               rm -f "$out/${sitePackages}/build_backend.py"
-            '';
-          };
-          opencv-python-headless = oldAttrs: {
-            postFixup = (oldAttrs.postFixup or "") + ''
-              rm -rf "$out/${sitePackages}/cv2"
             '';
           };
           torch-c-dlpack-ext = oldAttrs: {
