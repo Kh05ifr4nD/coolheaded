@@ -14,13 +14,17 @@ interface R2ObjectInfo {
 
 interface ObjectStore {
   readonly delete: (key: string) => Promise<void>;
-  readonly exists: (key: string) => Promise<boolean>;
   readonly list: (prefix?: string) => Promise<readonly R2ObjectInfo[]>;
   readonly readText: (key: string) => Promise<string | null>;
+  readonly size: (key: string) => Promise<number | null>;
+  readonly writeFile: (key: string, filePath: string) => Promise<void>;
   readonly writeText: (key: string, text: string, contentType?: string) => Promise<void>;
 }
 
+type PackageOutputs = Readonly<Record<string, readonly string[]>>;
+
 interface ParsedNarinfo {
+  readonly fileSize: number;
   readonly references: readonly string[];
   readonly storePath: string;
   readonly url: string;
@@ -40,12 +44,12 @@ interface PinRecord {
 
 interface NarinfoIndexEntry {
   readonly eTag: string;
+  readonly fileSize: number;
   readonly references: readonly string[];
   readonly url: string;
 }
 
 interface GcPlanInput {
-  readonly allowEmptyPins: boolean;
   readonly graceMs: number;
   readonly narObjects: readonly R2ObjectInfo[];
   readonly narinfoIndex: Readonly<Record<string, NarinfoIndexEntry>>;
@@ -70,6 +74,7 @@ export type {
   GcPlanInput,
   NarinfoIndexEntry,
   ObjectStore,
+  PackageOutputs,
   ParsedNarinfo,
   PinRecord,
   R2Config,

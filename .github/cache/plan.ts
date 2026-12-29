@@ -1,4 +1,4 @@
-import type { GcPlan, GcPlanInput, R2ObjectInfo } from "./types.ts";
+import type { GcPlan, GcPlanInput, NarinfoIndexEntry, R2ObjectInfo } from "./types.ts";
 
 import { narinfoHashFromKey } from "./r2.ts";
 
@@ -7,13 +7,62 @@ function failClosed(message: string): never {
 }
 
 function assertPinsPresent(input: GcPlanInput): void {
-  if (
-    !input.allowEmptyPins &&
-    input.pins.length === 0 &&
-    (input.narinfoObjects.length > 0 || input.narObjects.length > 0)
-  ) {
+  if (input.pins.length === 0 && (input.narinfoObjects.length > 0 || input.narObjects.length > 0)) {
     failClosed(`found cached objects but 0 pin files under _gc/pins/`);
   }
+}
+
+interface Inventory {
+  readonly metadata: Pick<ReadonlyMap<string, NarinfoIndexEntry | undefined>, "get" | "has">;
+  readonly sizes: Pick<ReadonlyMap<string, number>, "get" | "has">;
+}
+
+function inventory(
+  objects: readonly R2ObjectInfo[],
+  index: Readonly<Record<string, NarinfoIndexEntry>>,
+  archives: readonly R2ObjectInfo[]
+): Inventory {
+  const metadata = new Map<string, NarinfoIndexEntry | undefined>();
+  for (const { key } of objects) {
+    const hash = narinfoHashFromKey(key);
+    if (hash !== null) {
+      metadata.set(hash, index[key]);
+    }
+  }
+  return { metadata, sizes: new Map(archives.map(({ key, size }) => [key, size])) };
+}
+
+// Set iteration visits newly added dependencies exactly once, including cycles.
+function traceClosure(
+  roots: readonly string[],
+  { metadata, sizes }: Inventory
+): { error: string } | { liveHashes: Set<string>; liveNarKeys: Set<string> } {
+  const liveHashes = new Set(roots);
+  const liveNarKeys = new Set<string>();
+  for (const hash of liveHashes) {
+    const entry = metadata.get(hash);
+    if (entry === undefined) {
+      return { error: `missing parsed index entry for live ${hash}.narinfo` };
+    }
+    if (!entry.url.startsWith("nar/") || !sizes.has(entry.url)) {
+      return {
+        error: `NAR object ${entry.url} referenced by live ${hash}.narinfo is missing from R2`
+      };
+    }
+    if (sizes.get(entry.url) !== entry.fileSize) {
+      return { error: `NAR object ${entry.url} has incorrect size for ${hash}.narinfo` };
+    }
+    liveNarKeys.add(entry.url);
+    for (const ref of entry.references) {
+      if (!metadata.has(ref)) {
+        return {
+          error: `referenced .narinfo ${ref}.narinfo from live ${hash}.narinfo is missing from R2`
+        };
+      }
+      liveHashes.add(ref);
+    }
+  }
+  return { liveHashes, liveNarKeys };
 }
 
 function buildReachability(input: GcPlanInput): {
@@ -21,65 +70,29 @@ function buildReachability(input: GcPlanInput): {
   liveNarKeys: ReadonlySet<string>;
 } {
   const { graceMs, narObjects, narinfoIndex, narinfoObjects, nowMs, pins, retentionMs } = input;
-  const narinfoByHash = new Map<string, R2ObjectInfo>();
-  for (const object of narinfoObjects) {
-    const hash = narinfoHashFromKey(object.key);
-    if (hash !== null) {
-      narinfoByHash.set(hash, object);
-    }
-  }
-  const narKeys = new Set(narObjects.map((object) => object.key));
-  const liveHashes = new Set<string>();
-  const queue: string[] = [];
-  let queueIndex = 0;
-  function enqueue(hash: string): void {
-    if (!liveHashes.has(hash)) {
-      liveHashes.add(hash);
-      queue.push(hash);
-    }
-  }
-
+  const snapshot = inventory(narinfoObjects, narinfoIndex, narObjects);
+  const roots: string[] = [];
   for (const pin of pins) {
-    for (const rootHash of pin.rootHashes) {
-      const key = `${rootHash}.narinfo`;
-      if (!narinfoByHash.has(rootHash)) {
+    for (const hash of pin.rootHashes) {
+      if (!snapshot.metadata.has(hash)) {
         failClosed(
-          `pinned root ${key} for ${pin.repo}.${pin.system}.${pin.package} is missing from R2`
+          `pinned root ${hash}.narinfo for ${pin.repo}.${pin.system}.${pin.package} is missing from R2`
         );
       }
-      enqueue(rootHash);
+      roots.push(hash);
     }
   }
-  const retentionCutoff = nowMs - retentionMs;
-  for (const [hash, object] of narinfoByHash) {
-    if (object.lastModifiedMs >= retentionCutoff) {
-      enqueue(hash);
+  for (const object of narinfoObjects) {
+    const hash = narinfoHashFromKey(object.key);
+    if (hash !== null && object.lastModifiedMs >= nowMs - retentionMs) {
+      roots.push(hash);
     }
   }
-
-  const liveNarKeys = new Set<string>();
-  while (queueIndex < queue.length) {
-    const hash = queue[queueIndex];
-    queueIndex += 1;
-    if (hash !== undefined) {
-      const key = `${hash}.narinfo`;
-      const entry = narinfoIndex[key];
-      if (!entry) {
-        failClosed(`missing parsed index entry for live ${key}`);
-      }
-      if (!entry.url.startsWith("nar/") || !narKeys.has(entry.url)) {
-        failClosed(`NAR object ${entry.url} referenced by live ${key} is missing from R2`);
-      }
-      liveNarKeys.add(entry.url);
-      for (const refHash of entry.references) {
-        if (!narinfoByHash.has(refHash)) {
-          failClosed(`referenced .narinfo ${refHash}.narinfo from live ${key} is missing from R2`);
-        }
-        enqueue(refHash);
-      }
-    }
+  const result = traceClosure(roots, snapshot);
+  if ("error" in result) {
+    failClosed(result.error);
   }
-
+  const { liveHashes, liveNarKeys } = result;
   const graceCutoff = nowMs - graceMs;
   for (const object of narObjects) {
     if (object.lastModifiedMs >= graceCutoff) {
@@ -133,4 +146,4 @@ function computeGcPlan(input: GcPlanInput): GcPlan {
   };
 }
 
-export { computeGcPlan };
+export { buildReachability, computeGcPlan, inventory, traceClosure };

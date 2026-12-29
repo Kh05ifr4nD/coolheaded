@@ -40,13 +40,15 @@ function fixture(size: number): {
       [
         `StorePath: ${path(index)}`,
         `References: ${hash(next)}-item${next}`,
+        "FileSize: 7",
         `URL: ${dataKey(index)}`
       ].join("\n")
     );
   }
   const store = {
-    exists: (key: string): Promise<boolean> => Promise.resolve(objects.has(key)),
     readText: (key: string): Promise<string | null> => Promise.resolve(objects.get(key) ?? null),
+    size: (key: string): Promise<number | null> =>
+      Promise.resolve(objects.get(key)?.length ?? null),
     writeText: (key: string, value: string): Promise<void> => {
       objects.set(key, value);
       return Promise.resolve();
@@ -95,6 +97,52 @@ test(propertyName, async (): Promise<void> => {
         assertEquals(await unpublished(system, outputs, store), []);
       }
     )
+  );
+});
+
+test("repair targets only missing metadata and absent or truncated archives", async (): Promise<void> => {
+  const { closure, objects, store } = fixture(4);
+  const publication = { gitRev, outputs: { root: [path(0)] }, system };
+  const original = new Map(objects);
+  objects.delete(`${hash(1)}.narinfo`);
+  objects.delete(dataKey(2));
+  objects.set(dataKey(3), "short");
+  const calls: (readonly string[])[] = [];
+  await verifyAndPin(store, publication, closure, (paths) => {
+    calls.push(paths);
+    assertEquals(
+      [...objects.keys()].some((key) => key.startsWith("_gc/")),
+      false
+    );
+    for (const [key, value] of original) {
+      objects.set(key, value);
+    }
+    return Promise.resolve();
+  });
+  assertEquals(calls, [[path(1), path(2), path(3)]]);
+  assertEquals(await unpublished(system, publication.outputs, store), []);
+});
+
+test("repair runs once and rechecks even previously healthy paths before pinning", async (): Promise<void> => {
+  const { closure, objects, store } = fixture(2);
+  const publication = { gitRev, outputs: { root: [path(0)] }, system };
+  objects.delete(dataKey(1));
+  const calls: (readonly string[])[] = [];
+  await assertRejects(
+    () =>
+      verifyAndPin(store, publication, closure, (paths) => {
+        calls.push(paths);
+        objects.set(dataKey(1), "content");
+        objects.delete(dataKey(0));
+        return Promise.resolve();
+      }),
+    Error,
+    path(0)
+  );
+  assertEquals(calls, [[path(1)]]);
+  assertEquals(
+    [...objects.keys()].some((key) => key.startsWith("_gc/")),
+    false
   );
 });
 

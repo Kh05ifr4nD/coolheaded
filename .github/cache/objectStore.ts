@@ -85,8 +85,15 @@ class R2ObjectStore implements ObjectStore {
     await withRetry(() => this.client.file(key).delete()).catch(missingKey);
   }
 
-  public async exists(key: string): Promise<boolean> {
-    return await withRetry(() => this.client.exists(key));
+  public async size(key: string): Promise<number | null> {
+    const info = await withRetry(() => this.client.stat(key)).catch(missingKey);
+    return info?.size ?? null;
+  }
+
+  public async writeFile(key: string, filePath: string): Promise<void> {
+    await withRetry(() =>
+      this.client.file(key).write(Bun.file(filePath), { type: "application/x-nix-nar" })
+    );
   }
 
   public async list(prefix?: string): Promise<readonly R2ObjectInfo[]> {
