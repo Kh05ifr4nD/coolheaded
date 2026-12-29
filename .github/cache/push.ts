@@ -1,356 +1,156 @@
-import {
-  DEFAULT_IO_CONCURRENCY,
-  createR2ObjectStore,
-  readR2ConfigFromEnv,
-  requireEnv,
-  runAsyncLoop,
-  runBounded
-} from "./objectStore.ts";
-import type { EnvMap, ObjectStore, R2Config } from "./types.ts";
-import {
-  NIX_CACHE_INFO_CONTENT,
-  NIX_CACHE_INFO_KEY,
-  compareLex,
-  createPinRecord,
-  extractStoreHash,
-  hasValidNixCacheInfo,
-  pinKeyFor,
-  serializeCanonicalJson
-} from "./nixCache.ts";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { ObjectStore, R2Config } from "./types.ts";
+import { createR2ConfigFromEnv, createR2ObjectStore, requireEnv } from "./objectStore.ts";
+import { extractStoreHash, parseNarinfo, pinKey, runConcurrent } from "./r2.ts";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { packageOutputs, storePaths } from "./outputs.ts";
 import { run, writeStdout } from "coolheadedCi/process.ts";
-import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
-import path from "node:path";
+import { isRecord } from "coolheaded/core/record.ts";
+import nodePath from "node:path";
 import { tmpdir } from "node:os";
 
-const PRIVATE_KEY_FILE_MODE = 0o600;
-const LINE_SPLIT_RE = /\r?\n/u;
-const WHITESPACE_SPLIT_RE = /\s+/u;
+const CACHE_INFO = "StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 41\n";
+const IO_CONCURRENCY = 16;
+const KEY_MODE = 0o600;
+type Store = Pick<ObjectStore, "exists" | "readText" | "writeText">;
+type PackageOutputs = Awaited<ReturnType<typeof packageOutputs>>;
+type Publication = Readonly<{ gitRev: string; outputs: PackageOutputs; system: string }>;
 
-interface PushOptions {
-  readonly activatedChecksRaw: string;
-  readonly concurrency?: number;
-  readonly gitRev: string;
-  readonly nowIso?: string;
-  readonly r2Config: R2Config;
-  readonly repoName: string;
-  readonly signingKey: string;
-  readonly system: string;
-}
-
-interface CopyClosureRequest {
-  readonly r2Config: R2Config;
-  readonly rootPaths: readonly string[];
-  readonly signingKey: string;
-}
-
-interface PushDependencies {
-  readonly commandRunner: CommandRunner;
-  readonly copyClosure: (request: CopyClosureRequest) => Promise<void>;
-  readonly store: ObjectStore;
-  readonly writeStdout: (text: string) => Promise<void>;
-}
-
-interface PushSummary {
-  readonly alreadyInR2: number;
-  readonly missingInR2: number;
-  readonly publishedPackages: readonly string[];
-  readonly system: string;
-  readonly totalClosurePaths: number;
-}
-
-interface RootVerificationEntry {
-  readonly exists: boolean;
-  readonly hash: string;
-  readonly storePath: string;
-}
-
-function optionalEnv(name: string, env: EnvMap): string | undefined {
-  const value = env[name]?.trim();
-  return value !== undefined && value.length > 0 ? value : undefined;
-}
-
-function selectPackagesToPublish(
-  allPackages: readonly string[],
-  requestedChecks: readonly string[]
-): readonly string[] {
-  if (requestedChecks.length === 1 && requestedChecks[0] === "__ALL__") {
-    return [...new Set(allPackages)].toSorted(compareLex);
-  }
-  const allPackageSet = new Set(allPackages);
-  return [
-    ...new Set(requestedChecks.filter((name: string): boolean => allPackageSet.has(name)))
-  ].toSorted(compareLex);
-}
-
-async function ensureNixCacheInfo(store: ObjectStore): Promise<boolean> {
-  const current = await store.getText(NIX_CACHE_INFO_KEY);
-  if (current !== null && hasValidNixCacheInfo(current)) {
-    return false;
-  }
-  await store.putText(NIX_CACHE_INFO_KEY, NIX_CACHE_INFO_CONTENT, "text/plain");
-  return true;
-}
-
-function parsePackageListJson(rawJson: string): readonly string[] {
-  const parsed: unknown = JSON.parse(rawJson);
-  if (!Array.isArray(parsed)) {
-    throw new TypeError("Expected JSON array of package names from nix eval");
-  }
-  const names: string[] = [];
-  for (const item of parsed) {
-    if (typeof item !== "string" || item.length === 0) {
-      throw new TypeError(`Invalid package name in nix eval output: ${String(item)}`);
-    }
-    names.push(item);
-  }
-  return names;
-}
-
-async function defaultCopyClosure(request: CopyClosureRequest): Promise<void> {
-  const { r2Config, rootPaths, signingKey } = request;
-  const tempDir = await mkdtemp(path.join(tmpdir(), "nix-cache-key-"));
-  const keyFile = path.join(tempDir, "signing.sec");
+async function copyClosure(config: R2Config, roots: readonly string[]): Promise<void> {
+  const directory = await mkdtemp(nodePath.join(tmpdir(), "coolheaded-cache-"));
+  const key = nodePath.join(directory, "signing.sec");
   try {
-    await writeFile(keyFile, `${signingKey.trim()}\n`, { mode: PRIVATE_KEY_FILE_MODE });
-    await chmod(keyFile, PRIVATE_KEY_FILE_MODE);
-
-    const dest = `s3://${r2Config.bucket}?endpoint=${r2Config.endpoint}&region=auto&compression=zstd&parallel-compression=true&secret-key=${keyFile}`;
-    const copyEnv: Readonly<Record<string, string>> = {
-      AWS_ACCESS_KEY_ID: r2Config.accessKeyId,
-      AWS_REQUEST_CHECKSUM_CALCULATION: "when_required",
-      AWS_RESPONSE_CHECKSUM_VALIDATION: "when_required",
-      AWS_SECRET_ACCESS_KEY: r2Config.secretAccessKey
-    };
-
-    const command = ["nix", "copy", "--to", dest, ...rootPaths];
-    const proc = Bun.spawn(command, {
-      env: { ...Bun.env, ...copyEnv },
-      stderr: "inherit",
-      stdout: "inherit"
+    await writeFile(key, `${requireEnv("NIX_SIGNING_PRIVATE_KEY")}\n`, { mode: KEY_MODE });
+    const destination = `s3://${config.bucket}?endpoint=${config.endpoint}&region=auto&compression=zstd&parallel-compression=true&secret-key=${key}`;
+    await run(bunCommandRunner, ["nix", "copy", "--to", destination, ...roots], {
+      capture: false,
+      env: {
+        AWS_ACCESS_KEY_ID: config.accessKeyId,
+        AWS_REQUEST_CHECKSUM_CALCULATION: "when_required",
+        AWS_RESPONSE_CHECKSUM_VALIDATION: "when_required",
+        AWS_SECRET_ACCESS_KEY: config.secretAccessKey
+      }
     });
-    const exitCode = await proc.exited;
-    if (exitCode !== 0) {
-      throw new Error(`Command failed (${exitCode}): ${command.join(" ")}`);
-    }
   } finally {
-    await rm(tempDir, { force: true, recursive: true });
+    await rm(directory, { force: true, recursive: true });
   }
 }
 
-async function resolvePackageClosures(
-  commandRunner: CommandRunner,
-  system: string,
-  packagesToPublish: readonly string[]
-): Promise<{
-  readonly allClosurePaths: readonly string[];
-  readonly rootPathsByPackage: ReadonlyMap<string, readonly string[]>;
-  readonly rootPathsList: readonly string[];
-}> {
-  const rootPathsByPackage = new Map<string, readonly string[]>();
-  const rootPathSet = new Set<string>();
-  const allClosurePaths = new Set<string>();
+function closureReferences(value: unknown): PackageOutputs {
+  if (!isRecord(value)) {
+    throw new TypeError("Expected a Nix closure");
+  }
+  const closure: Record<string, readonly string[]> = {};
+  for (const [path, info] of Object.entries(value)) {
+    extractStoreHash(path);
+    if (!isRecord(info)) {
+      throw new TypeError(`Invalid Nix metadata for ${path}`);
+    }
+    closure[path] = storePaths(info["references"]);
+  }
+  return closure;
+}
 
-  let index = 0;
-  await runAsyncLoop(async (): Promise<boolean> => {
-    const pkg = packagesToPublish[index];
-    index += 1;
-    if (pkg === undefined) {
-      return false;
+// All edges must agree with the locally built closure before any pin becomes visible.
+async function verifyAndPin(
+  store: Store,
+  publication: Publication,
+  closure: PackageOutputs
+): Promise<void> {
+  const { gitRev, outputs, system } = publication;
+  for (const path of Object.values(outputs).flat()) {
+    if (!Object.hasOwn(closure, path)) {
+      throw new Error(`Missing root in Nix closure: ${path}`);
     }
-    const buildResult = await run(commandRunner, [
-      "nix",
-      "build",
-      "--no-link",
-      "--print-out-paths",
-      `.#packages.${system}.${pkg}`
-    ]);
-    const outPaths = buildResult.stdout
-      .split(LINE_SPLIT_RE)
-      .map((line: string): string => line.trim())
-      .filter((line: string): boolean => line.length > 0);
-    if (outPaths.length === 0) {
-      throw new Error(`Package .#packages.${system}.${pkg} produced no store paths`);
-    }
-    rootPathsByPackage.set(pkg, outPaths);
-    for (const storePath of outPaths) {
-      rootPathSet.add(storePath);
-    }
-
-    const closureResult = await run(commandRunner, ["nix", "path-info", "-r", ...outPaths]);
-    for (const line of closureResult.stdout.split(LINE_SPLIT_RE)) {
-      const storePath = line.trim();
-      if (storePath.length > 0) {
-        allClosurePaths.add(storePath);
+  }
+  await runConcurrent(
+    Object.entries(closure),
+    IO_CONCURRENCY,
+    async ([path, refs]: readonly [string, readonly string[]]): Promise<void> => {
+      const key = `${extractStoreHash(path)}.narinfo`;
+      const text = await store.readText(key);
+      if (text === null) {
+        throw new Error(`Missing cache metadata: ${key}`);
+      }
+      const info = parseNarinfo(text, key);
+      const expected = new Set(refs.map((ref) => extractStoreHash(ref)));
+      if (
+        info.storePath !== path ||
+        refs.some((ref) => !Object.hasOwn(closure, ref)) ||
+        info.references.length !== expected.size ||
+        new Set(info.references).size !== expected.size ||
+        info.references.some((ref) => !expected.has(ref))
+      ) {
+        throw new Error(`Inconsistent reference graph: ${key}`);
+      }
+      if (!(await store.exists(info.url))) {
+        throw new Error(`Missing cache data: ${info.url}`);
       }
     }
+  );
 
-    return index < packagesToPublish.length;
-  });
-
-  return {
-    allClosurePaths: [...allClosurePaths].toSorted(compareLex),
-    rootPathsByPackage,
-    rootPathsList: [...rootPathSet].toSorted(compareLex)
-  };
+  const updatedAt = new Date().toISOString();
+  await runConcurrent(
+    Object.entries(outputs),
+    IO_CONCURRENCY,
+    async ([name, roots]: readonly [string, readonly string[]]): Promise<void> => {
+      const pin = {
+        closureVerified: true,
+        gitRev,
+        package: name,
+        repo: "coolheaded",
+        rootHashes: roots.map((path) => extractStoreHash(path)),
+        rootStorePaths: roots,
+        schemaVersion: 1,
+        system,
+        updatedAt
+      };
+      await store.writeText(
+        pinKey(pin.repo, system, name),
+        `${JSON.stringify(pin)}\n`,
+        "application/json"
+      );
+    }
+  );
 }
 
-async function runPush(deps: PushDependencies, options: PushOptions): Promise<PushSummary> {
-  const concurrency = options.concurrency ?? DEFAULT_IO_CONCURRENCY;
-  const evalResult = await run(deps.commandRunner, [
+async function publishCache(): Promise<void> {
+  const system = requireEnv("TARGET_SYSTEM");
+  const checks = new Set(requireEnv("ACTIVATED_CHECKS").split(/\s+/u));
+  const outputs = Object.fromEntries(
+    Object.entries(await packageOutputs(system)).filter(
+      ([name]: readonly [string, readonly string[]]) => checks.has(name)
+    )
+  );
+  const roots = [...new Set(Object.values(outputs).flat())];
+  if (roots.length === 0) {
+    return;
+  }
+  const gitRev = requireEnv("GIT_REV");
+  const result = await run(bunCommandRunner, [
     "nix",
-    "eval",
+    "path-info",
     "--json",
-    `.#packages.${options.system}`,
-    "--apply",
-    "builtins.attrNames"
+    "--json-format",
+    "1",
+    "-r",
+    ...roots
   ]);
-  const allPackages = parsePackageListJson(evalResult.stdout);
-  const requestedChecks = options.activatedChecksRaw
-    .trim()
-    .split(WHITESPACE_SPLIT_RE)
-    .filter((token: string): boolean => token.length > 0);
-  const packagesToPublish = selectPackagesToPublish(allPackages, requestedChecks);
-
-  if (packagesToPublish.length === 0) {
-    await deps.writeStdout(
-      `No real packages.${options.system}.* outputs in activated checks (${requestedChecks.join(", ") || "none"}); skipping R2 publish.`
-    );
-    return {
-      alreadyInR2: 0,
-      missingInR2: 0,
-      publishedPackages: [],
-      system: options.system,
-      totalClosurePaths: 0
-    };
+  const closure = closureReferences(JSON.parse(result.stdout));
+  const config = createR2ConfigFromEnv();
+  const store = createR2ObjectStore(config);
+  if ((await store.readText("nix-cache-info")) !== CACHE_INFO) {
+    await store.writeText("nix-cache-info", CACHE_INFO);
   }
-
-  await deps.writeStdout(
-    `Publishing ${packagesToPublish.length} packages for ${options.system}: ${packagesToPublish.join(", ")}`
-  );
-
-  const { allClosurePaths, rootPathsByPackage, rootPathsList } = await resolvePackageClosures(
-    deps.commandRunner,
-    options.system,
-    packagesToPublish
-  );
-  await deps.writeStdout(
-    `Resolved ${allClosurePaths.length} unique closure store paths across ${packagesToPublish.length} packages.`
-  );
-
-  const existenceFlags = await runBounded(
-    allClosurePaths,
-    concurrency,
-    (storePath: string): Promise<boolean> =>
-      deps.store.exists(`${extractStoreHash(storePath)}.narinfo`)
-  );
-  let alreadyInR2 = 0;
-  let missingInR2 = 0;
-  for (const exists of existenceFlags) {
-    if (exists) {
-      alreadyInR2 += 1;
-    } else {
-      missingInR2 += 1;
-    }
-  }
-  await deps.writeStdout(
-    `R2 state before upload: missing=${missingInR2}, alreadyInR2=${alreadyInR2}`
-  );
-
-  const initializedCacheInfo = await ensureNixCacheInfo(deps.store);
-  if (initializedCacheInfo) {
-    await deps.writeStdout("Initialized nix-cache-info in R2");
-  }
-
-  if (missingInR2 > 0) {
-    await deps.writeStdout(
-      `Copying complete closures for ${rootPathsList.length} root store paths to R2...`
-    );
-    await deps.copyClosure({
-      r2Config: options.r2Config,
-      rootPaths: rootPathsList,
-      signingKey: options.signingKey
-    });
-  }
-
-  const rootVerification = await runBounded(
-    rootPathsList,
-    concurrency,
-    async (storePath: string): Promise<RootVerificationEntry> => {
-      const hash = extractStoreHash(storePath);
-      const exists = await deps.store.exists(`${hash}.narinfo`);
-      return { exists, hash, storePath };
-    }
-  );
-  const missingRoots = rootVerification.filter(
-    (entry: RootVerificationEntry): boolean => !entry.exists
-  );
-  if (missingRoots.length > 0) {
-    throw new Error(
-      `Post-upload verification failed: missing root .narinfo in R2: ${missingRoots.map((entry: RootVerificationEntry): string => entry.storePath).join(", ")}`
-    );
-  }
-
-  const nowIso = options.nowIso ?? new Date().toISOString();
-  await runBounded(packagesToPublish, concurrency, async (pkg: string): Promise<void> => {
-    const rootStorePaths = rootPathsByPackage.get(pkg) ?? [];
-    const pin = createPinRecord({
-      gitRev: options.gitRev,
-      package: pkg,
-      repo: options.repoName,
-      rootStorePaths,
-      system: options.system,
-      updatedAt: nowIso
-    });
-    await deps.store.putText(
-      pinKeyFor(options.repoName, options.system, pkg),
-      serializeCanonicalJson({ ...pin }, 2),
-      "application/json"
-    );
-  });
-
-  const summary: PushSummary = {
-    alreadyInR2,
-    missingInR2,
-    publishedPackages: packagesToPublish,
-    system: options.system,
-    totalClosurePaths: allClosurePaths.length
-  };
-  await deps.writeStdout(JSON.stringify(summary, null, 2));
-  return summary;
-}
-
-async function main(): Promise<void> {
-  const repoName = optionalEnv("REPO_NAME", Bun.env) ?? "coolheaded";
-  const system = requireEnv("TARGET_SYSTEM", Bun.env);
-  const activatedChecksRaw = optionalEnv("ACTIVATED_CHECKS", Bun.env) ?? "";
-  const gitRev = optionalEnv("GIT_REV", Bun.env) ?? optionalEnv("GITHUB_SHA", Bun.env) ?? "unknown";
-  const signingKey = requireEnv("NIX_SIGNING_PRIVATE_KEY", Bun.env);
-  const r2Config = readR2ConfigFromEnv(Bun.env);
-  const store = createR2ObjectStore(r2Config);
-
-  await runPush(
-    {
-      commandRunner: bunCommandRunner,
-      copyClosure: defaultCopyClosure,
-      store,
-      writeStdout
-    },
-    {
-      activatedChecksRaw,
-      gitRev,
-      r2Config,
-      repoName,
-      signingKey,
-      system
-    }
+  await copyClosure(config, roots);
+  await verifyAndPin(store, { gitRev, outputs, system }, closure);
+  await writeStdout(
+    JSON.stringify({ packages: Object.keys(outputs), paths: Object.keys(closure).length, system })
   );
 }
 
 if (import.meta.main) {
-  void main();
+  void publishCache();
 }
 
-export { ensureNixCacheInfo, runPush, selectPackagesToPublish };
-export type { CopyClosureRequest, PushDependencies, PushOptions, PushSummary };
+export { closureReferences, verifyAndPin };

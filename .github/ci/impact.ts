@@ -4,6 +4,7 @@ import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { SYSTEM_TARGETS } from "coolheaded/system/target.ts";
 import { activatedCheck } from "./model.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 import { pathToFileURL } from "node:url";
 import process from "node:process";
 
@@ -51,8 +52,8 @@ async function checkDrvPaths(
     ["nix", "eval", "--json", `${flakeRef}#checks.${system}`, "--apply", CHECK_DRV_PATHS_EXPR],
     { capture: true }
   );
-  const value = JSON.parse(result.stdout);
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  const value: unknown = JSON.parse(result.stdout);
+  if (!isRecord(value)) {
     throw new TypeError(`Unexpected check drvPath map for ${system}`);
   }
 
@@ -135,107 +136,24 @@ function buildMatrix(
   });
 }
 
-function changedFileCheckPrefix(file: string): string | null | undefined {
-  const packageMatch = /^packages\/(?<prefix>[^/]+)\//u.exec(file);
-  if (packageMatch?.groups?.["prefix"] !== undefined) {
-    return packageMatch.groups["prefix"];
-  }
-
-  const homeModuleMatch = /^homeModules\/(?<prefix>[^/]+)\.nix$/u.exec(file);
-  if (homeModuleMatch?.groups?.["prefix"] !== undefined) {
-    return homeModuleMatch.groups["prefix"];
-  }
-
-  if (file === "layout.cue" || file.startsWith(".github/") || file.startsWith("tests/")) {
-    return null;
-  }
-
-  return undefined;
-}
-
-function checkBelongsToPrefix(name: string, prefix: string): boolean {
-  return name === prefix || (name.startsWith(prefix) && /^[A-Z]/u.test(name.slice(prefix.length)));
-}
-
-function checksFromChangedFiles(
-  files: readonly string[],
-  availableBySystem: Readonly<Record<string, readonly string[]>>
-): readonly string[] {
-  const available = [...new Set(Object.values(availableBySystem).flat())].toSorted();
-  const prefixes = new Set<string>();
-
-  for (const file of files) {
-    const prefix = changedFileCheckPrefix(file);
-    if (prefix === undefined) {
-      return available;
-    }
-    if (prefix !== null) {
-      prefixes.add(prefix);
-    }
-  }
-
-  const requested = available.filter((name: string): boolean =>
-    [...prefixes].some((prefix: string): boolean => checkBelongsToPrefix(name, prefix))
-  );
-  const everyPrefixMatched = [...prefixes].every((prefix: string): boolean =>
-    requested.some((name: string): boolean => checkBelongsToPrefix(name, prefix))
-  );
-  return everyPrefixMatched ? requested : available;
-}
-
-async function resolvedBaselineRevision(
-  baselineRevision: string,
-  runner: CommandRunner
-): Promise<string | undefined> {
-  try {
-    const result = await run(
-      runner,
-      ["git", "rev-parse", "--verify", `${baselineRevision}^{commit}`],
-      { capture: true }
-    );
-    return result.stdout.trim();
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const errorSummary = errorMessage.trim().split("\n").at(-1) ?? errorMessage;
-    await writeStderr(`Baseline resolution failed; activating all checks: ${errorSummary}`);
-    return undefined;
-  }
-}
-
 async function checkedOutBaseChangedChecks(
   currentDrvPathsBySystem: CheckDrvPathsBySystem,
-  availableBySystem: Readonly<Record<string, readonly string[]>>,
   baselineRevision: string,
   runner: CommandRunner
 ): Promise<readonly ActivatedCheck[]> {
-  const resolvedRevision = await resolvedBaselineRevision(baselineRevision, runner);
-  if (resolvedRevision === undefined) {
-    return buildMatrix(
-      [...new Set(Object.values(availableBySystem).flat())].toSorted(),
-      availableBySystem
-    );
-  }
-
   try {
-    return changedActivatedChecks(
-      await checkDrvPathsBySystem(localGitFlakeRef(resolvedRevision), runner),
-      currentDrvPathsBySystem
-    );
+    const result = await run(runner, [
+      "git",
+      "rev-parse",
+      "--verify",
+      `${baselineRevision}^{commit}`
+    ]);
+    const baseline = await checkDrvPathsBySystem(localGitFlakeRef(result.stdout.trim()), runner);
+    return changedActivatedChecks(baseline, currentDrvPathsBySystem);
   } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const errorSummary = errorMessage.trim().split("\n").at(-1) ?? errorMessage;
-    await writeStderr(
-      `Base check evaluation failed; falling back to changed-path impact: ${errorSummary}`
-    );
-    const result = await run(
-      runner,
-      ["git", "diff", "--name-only", resolvedRevision, "HEAD", "--"],
-      { capture: true }
-    );
-    const changedFiles = result.stdout
-      .split("\n")
-      .filter((file: string): boolean => file.length > 0);
-    return buildMatrix(checksFromChangedFiles(changedFiles, availableBySystem), availableBySystem);
+    const reason = error instanceof Error ? error.message : String(error);
+    await writeStderr(`Unable to establish baseline, checking all targets. ${reason}`);
+    return changedActivatedChecks({}, currentDrvPathsBySystem);
   }
 }
 
@@ -270,7 +188,6 @@ async function requestedActivatedChecks(
   if (comparesCheckedOutBase(event.name)) {
     return await checkedOutBaseChangedChecks(
       currentDrvPathsBySystem,
-      availableBySystem,
       selectBaselineRevision(event.name, event.before),
       runner
     );
@@ -307,10 +224,11 @@ if (import.meta.main) {
 }
 
 export {
+  availableChecksBySystem,
   buildMatrix,
   changedActivatedChecks,
   changedDerivationChecks,
-  checksFromChangedFiles,
+  checkDrvPathsBySystem,
   comparesCheckedOutBase,
   checksFromInput,
   requestedActivatedChecks,

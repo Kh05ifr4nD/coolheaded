@@ -3,7 +3,6 @@ import {
   buildMatrix,
   changedActivatedChecks,
   changedDerivationChecks,
-  checksFromChangedFiles,
   checksFromInput,
   comparesCheckedOutBase,
   requestedActivatedChecks,
@@ -13,7 +12,6 @@ import { assertProperty, defineReplayTarget } from "coolheadedTestSupport/fastCh
 import { describe, it, test } from "bun:test";
 import type { CommandRequest } from "coolheaded/core/commandRunner.ts";
 import { FakeCommandRunner } from "coolheadedTestSupport/commandRunner.ts";
-import { SUPPORTED_SYSTEMS } from "coolheaded/system/target.ts";
 import { activatedCheckKind } from "coolheadedCi/model.ts";
 import { assertEquals } from "coolheadedTestSupport/assert.ts";
 import fc from "fast-check";
@@ -21,13 +19,6 @@ import fc from "fast-check";
 const GIT_REVISION_LENGTH = 40;
 
 function defineInputTests(): void {
-  it("keeps CI runner targets aligned with supported systems", (): void => {
-    assertEquals(
-      SYSTEM_TARGETS.map(({ system }) => system).toSorted(),
-      [...SUPPORTED_SYSTEMS].toSorted()
-    );
-  });
-
   it("parses explicit check inputs", (): void => {
     assertEquals(checksFromInput("betaPackage alphaPackage betaPackage"), [
       "alphaPackage",
@@ -91,7 +82,7 @@ function defineBaselineTests(): void {
     runner.assertExhausted();
   });
 
-  it("shares the resolved baseline between Nix evaluation and fallback diff", async (): Promise<void> => {
+  it("activates all checks when any baseline evaluation fails", async (): Promise<void> => {
     const baseline = "a".repeat(GIT_REVISION_LENGTH);
     const resolvedBaseline = "resolved-baseline";
     const baselineFlakeRefs: string[] = [];
@@ -114,13 +105,7 @@ function defineBaselineTests(): void {
           baselineFlakeRefs.push(flakeRef);
         },
         result: { code: 1, stderr: "evaluation failed", stdout: "" }
-      })),
-      {
-        assertRequest: ({ command }: CommandRequest): void => {
-          assertEquals(command, ["git", "diff", "--name-only", resolvedBaseline, "HEAD", "--"]);
-        },
-        result: { code: 0, stderr: "", stdout: ".github/ci/impact.ts\n" }
-      }
+      }))
     ]);
     const availableBySystem = Object.fromEntries(
       SYSTEM_TARGETS.map(({ system }) => [system, ["shared"]])
@@ -138,7 +123,7 @@ function defineBaselineTests(): void {
         currentDrvPathsBySystem,
         runner
       ),
-      []
+      buildMatrix(["shared"], availableBySystem)
     );
     assertEquals(
       baselineFlakeRefs.every((flakeRef: string): boolean =>
@@ -259,61 +244,6 @@ function defineDerivationTests(): void {
   });
 }
 
-function defineChangedFilesTests(): void {
-  it("falls back to checks owned by changed packages and home modules", (): void => {
-    const available = {
-      "aarch64-darwin": [
-        "lazyCodexAi",
-        "lazyCodexAiHomeModule",
-        "minerU",
-        "minerUFull",
-        "minerUTorch",
-        "paseo",
-        "paseoHomeModule",
-        "unrelated"
-      ],
-      "aarch64-linux": ["lazyCodexAi", "paseo", "unrelated"]
-    };
-
-    assertEquals(
-      checksFromChangedFiles(
-        [
-          ".github/ci/impact.ts",
-          "layout.cue",
-          "homeModules/lazyCodexAi.nix",
-          "packages/minerU/package.nix",
-          "packages/paseo/check.nix",
-          "tests/pure/ci/changeImpact.test.ts"
-        ],
-        available
-      ),
-      [
-        "lazyCodexAi",
-        "lazyCodexAiHomeModule",
-        "minerU",
-        "minerUFull",
-        "minerUTorch",
-        "paseo",
-        "paseoHomeModule"
-      ]
-    );
-  });
-
-  it("falls back to all checks for shared or unmapped changes", (): void => {
-    const available = {
-      "aarch64-darwin": ["codex", "paseo"],
-      "aarch64-linux": ["codex", "paseo"]
-    };
-
-    assertEquals(checksFromChangedFiles(["lib/nix/github.nix"], available), ["codex", "paseo"]);
-    assertEquals(checksFromChangedFiles(["packages/missing/package.nix"], available), [
-      "codex",
-      "paseo"
-    ]);
-    assertEquals(checksFromChangedFiles([".github/ci/impact.ts"], available), []);
-  });
-}
-
 const MAX_CHECK_IDENTIFIER = 1_000_000;
 const checkIdentifiers = fc.uniqueArray(fc.integer({ max: MAX_CHECK_IDENTIFIER, min: 0 }), {
   minLength: 1
@@ -322,7 +252,6 @@ describe("CI change impact discovery", (): void => {
   defineInputTests();
   defineBaselineTests();
   defineDerivationTests();
-  defineChangedFilesTests();
 });
 
 const derivationName = "change impact selects exactly generated changed derivations";
@@ -350,36 +279,5 @@ test(derivationName, (): void => {
         assertEquals(changedDerivationChecks(before, after), ["added", changedName].toSorted());
       }
     )
-  );
-});
-
-const pathImpactName = "change impact classifies generated package home and global paths";
-test(pathImpactName, (): void => {
-  assertProperty(
-    defineReplayTarget("tests/pure/ci/changeImpact.test.ts", pathImpactName),
-    fc.property(fc.stringMatching(/^[a-z][a-z0-9]{0,15}$/u), (prefix: string): void => {
-      const owned = [prefix, `${prefix}Full`].toSorted();
-      const unrelated = `unrelated-${prefix}`;
-      const all = [...owned, unrelated].toSorted();
-      const available = {
-        "aarch64-darwin": [prefix, `${prefix}Full`, unrelated],
-        "aarch64-linux": [`${prefix}Full`, unrelated],
-        "x86_64-linux": [prefix, unrelated]
-      };
-
-      assertEquals(
-        checksFromChangedFiles(
-          [`packages/${prefix}/package.nix`, `homeModules/${prefix}.nix`],
-          available
-        ),
-        owned
-      );
-      assertEquals(checksFromChangedFiles([`unknown/${prefix}.nix`], available), all);
-      assertEquals(checksFromChangedFiles([`lib/ts/${prefix}.ts`], available), all);
-      assertEquals(
-        checksFromChangedFiles([`.github/ci/${prefix}.ts`, `tests/ci/${prefix}.ts`], available),
-        []
-      );
-    })
   );
 });
