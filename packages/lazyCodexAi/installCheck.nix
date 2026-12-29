@@ -5,6 +5,8 @@
   pin,
 }:
 ''
+  test -s "$out/share/doc/lazycodex-ai/LICENSE.md"
+  grep -Fq "Modified by Coolheaded" "$out/share/doc/lazycodex-ai/NOTICE"
   export DO_NOT_TRACK=1
   export NPM_CONFIG_OFFLINE=true
   export NPM_CONFIG_REGISTRY=http://127.0.0.1:9

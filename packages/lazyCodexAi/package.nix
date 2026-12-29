@@ -18,7 +18,6 @@ let
     url = "https://registry.npmjs.org/@code-yeongyu/comment-checker/-/comment-checker-${commentCheckerPin.version}.tgz";
     hash = commentCheckerPin.packageHash;
   };
-  packageName = "lazycodex-ai";
   packageRoot = "${placeholder "out"}/libexec/lazycodex-ai";
   nodeExecutable = "${nodejs}/bin/node";
   astGrepExecutable = lib.getExe ast-grep;
@@ -29,7 +28,7 @@ let
 in
 packageLib.mkNpmTarballPackage {
   inherit pname;
-  inherit packageName;
+  passthru.allowNonCommercialCache = true;
   changelog =
     { version, ... }: "https://github.com/code-yeongyu/oh-my-openagent/releases/tag/v${version}";
 
@@ -53,6 +52,14 @@ packageLib.mkNpmTarballPackage {
     packageRoot="$out/libexec/lazycodex-ai"
     mkdir -p "$packageRoot" "$out/bin"
     cp -R . "$packageRoot/"
+    docs="$out/share/doc/lazycodex-ai"
+    mkdir -p "$docs"
+    ln -s ../../../libexec/lazycodex-ai/LICENSE.md "$docs/LICENSE.md"
+    cat > "$docs/NOTICE" <<'EOF'
+    Modified by Coolheaded for Nix. This build uses packaged runtimes, adapts
+    installer and cleanup behavior, and removes Windows-only Git Bash integration.
+    Distributed free of charge for non-commercial purposes. See LICENSE.md.
+    EOF
     rm -f \
       "$packageRoot/.attrs.json" \
       "$packageRoot/.attrs.sh" \
