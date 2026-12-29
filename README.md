@@ -4,7 +4,7 @@
 
 ## 依赖
 
-项目围绕 Bun、Effect 和 Oxlint 生态开发维护，基于 fast-check 框架实现性质基测试。
+项目围绕 Bun 和 Effect 生态开发维护，基于 fast-check 框架实现性质基测试。
 
 ### Flake
 
