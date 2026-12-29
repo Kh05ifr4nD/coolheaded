@@ -1,9 +1,12 @@
 import { InvalidSriHashError, parseSriHash } from "coolheaded/pin/sriHash.ts";
 import { Effect } from "effect";
-import { SUPPORTED_SYSTEMS } from "coolheaded/system/target.ts";
+import { isRecord } from "coolheaded/core/record.ts";
+import { isSupportedSystem } from "coolheaded/system/target.ts";
+import type targets from "coolheaded/system/targets.json";
 
+type SupportedSystem = keyof typeof targets;
 type SriHash = ReturnType<typeof parseSriHash>;
-type SupportedSystem = (typeof SUPPORTED_SYSTEMS)[number];
+
 interface PackageHashConfig {
   readonly binaryVersion?: string;
   readonly platformPackageHashes: Readonly<Partial<Record<SupportedSystem, SriHash>>>;
@@ -15,10 +18,6 @@ class InvalidPackageHashConfigError extends Error {
     super(message);
     this.name = "InvalidPackageHashConfigError";
   }
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function packageHashConfigError(error: unknown): InvalidPackageHashConfigError {
@@ -81,10 +80,9 @@ function platformPackageHashes(
 
   const validEntries = entries.map(
     (entry: readonly [string, unknown]): readonly [SupportedSystem, SriHash] => {
-      const [name] = entry;
-      const system = SUPPORTED_SYSTEMS.find((candidate) => candidate === name);
-      if (system === undefined) {
-        throw new InvalidPackageHashConfigError(`Unsupported system for pin hash: ${name}`);
+      const [system] = entry;
+      if (!isSupportedSystem(system)) {
+        throw new InvalidPackageHashConfigError(`Unsupported system for pin hash: ${system}`);
       }
       return [system, hashForSystem(hashes, system)];
     }

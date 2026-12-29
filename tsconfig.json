@@ -24,6 +24,7 @@
     "noUnusedParameters": true,
     "paths": {
       "coolheaded/*": ["./lib/ts/*"],
+      "coolheadedCache/*": ["./.github/cache/*"],
       "coolheadedCi/*": ["./.github/ci/*"],
       "coolheadedPackage/*": ["./packages/*"],
       "coolheadedTestSupport/*": ["./tests/support/*"]

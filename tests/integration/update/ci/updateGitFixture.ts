@@ -1,5 +1,9 @@
+import type {
+  CommandRequest,
+  CommandResult,
+  CommandRunner
+} from "coolheaded/core/commandRunner.ts";
 import { mkdir, writeFile } from "node:fs/promises";
-import type { FakeCommandRunner } from "coolheadedTestSupport/commandRunner.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 import path from "node:path";
 
@@ -70,21 +74,28 @@ async function initializedRepositories(root: string): Promise<{
 }
 
 function realGit(
-  command: readonly [string, ...string[]],
-  cwd: string
-): ConstructorParameters<typeof FakeCommandRunner>[0][number] {
+  cwd: string,
+  github?: (command: readonly string[]) => CommandResult
+): CommandRunner {
   return {
-    delegateRequest: {
-      command: [gitExecutable, ...command.slice(1)],
-      cwd,
-      env: {
-        GIT_DIR: `${cwd}/.git`,
-        GIT_INDEX_FILE: `${cwd}/.git/index`,
-        GIT_WORK_TREE: cwd
+    run: (request: CommandRequest): Promise<CommandResult> => {
+      const { command } = request;
+      if (command[0] === "gh" && github !== undefined) {
+        return Promise.resolve(github(command));
       }
-    },
-    request: { command },
-    runner: bunCommandRunner
+      if (command[0] !== "git") {
+        throw new Error(`Unexpected command: ${command.join(" ")}`);
+      }
+      return bunCommandRunner.run({
+        command: [gitExecutable, ...command.slice(1)],
+        cwd,
+        env: {
+          GIT_DIR: `${cwd}/.git`,
+          GIT_INDEX_FILE: `${cwd}/.git/index`,
+          GIT_WORK_TREE: cwd
+        }
+      });
+    }
   };
 }
 

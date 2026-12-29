@@ -10,7 +10,7 @@ import type { SupportedSystem } from "coolheaded/system/target.ts";
 import type { VersionScheme } from "coolheaded/core/version.ts";
 import { formatSriHash } from "coolheaded/pin/sriHash.ts";
 import { packageHashConfig } from "coolheaded/pin/packageHashConfig.ts";
-import { writePackageHashConfig } from "coolheaded/pin/json.ts";
+import { writePinJson } from "coolheaded/pin/json.ts";
 
 const HEX_BYTE_WIDTH = 2;
 const HEX_RADIX = 16;
@@ -192,11 +192,17 @@ function releaseHashUpdateProgram<LatestVersionError extends Error>(
           options.source,
           options.httpClient
         ),
-        (config): Effect.Effect<void> => writePackageHashConfig(options.pinFilePath, config)
+        (config): Effect.Effect<void, UpdateError> => writePinJson(options.pinFilePath, config)
       ),
     options.versionScheme
   );
 }
 
-export { hexSha256ToSRI, releaseHashConfig, releaseHashUpdateProgram, releaseUrlsFromTargets };
+export {
+  fetchText,
+  hexSha256ToSRI,
+  releaseHashConfig,
+  releaseHashUpdateProgram,
+  releaseUrlsFromTargets
+};
 export type { ReleaseHashSource, ReleaseTargets, ReleaseUrls };

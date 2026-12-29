@@ -7,21 +7,28 @@ const branch = "update/package/example";
 const title = "example: update";
 const body = "body";
 
-test("existing pull request is edited and auto-merged only after protection gate", async () => {
+test("a retry skips the fork PR, edits the same-repository PR and gates its actual head", async () => {
   const runner = new FakeCommandRunner([
-    { request: { command: ["git", "add", "--update"] }, result: success },
     {
-      request: { command: ["git", "diff", "--cached", "--quiet"] },
-      result: { code: 1, stderr: "", stdout: "" }
-    },
-    {
-      request: { command: ["git", "commit", "--signoff", "-m", title, "-m", body] },
-      result: success
+      request: { command: ["git", "diff", "--quiet", "--cached"] },
+      result: { ...success, code: 1 }
     },
     {
       request: {
-        command: ["git", "push", "--force-with-lease", "origin", `HEAD:${branch}`]
+        command: ["git", "ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`]
       },
+      result: { ...success, stdout: `abc123\trefs/heads/${branch}` }
+    },
+    {
+      request: { command: ["git", "fetch", "origin", `refs/heads/${branch}`] },
+      result: success
+    },
+    {
+      request: { command: ["git", "rev-parse", "FETCH_HEAD"] },
+      result: { ...success, stdout: "abc123" }
+    },
+    {
+      request: { command: ["git", "diff", "--quiet", "--cached", "abc123"] },
       result: success
     },
     {
@@ -30,31 +37,21 @@ test("existing pull request is edited and auto-merged only after protection gate
           "gh",
           "pr",
           "list",
+          "--base",
+          "main",
           "--head",
           branch,
           "--json",
-          "number",
-          "--jq",
-          ".[0].number // empty"
+          "number,isCrossRepository,autoMergeRequest"
         ]
       },
-      result: { code: 0, stderr: "", stdout: "42" }
-    },
-    {
-      request: {
-        command: [
-          "gh",
-          "label",
-          "create",
-          "package",
-          "--color",
-          "0e8a16",
-          "--description",
-          "Managed by update automation",
-          "--force"
-        ]
-      },
-      result: success
+      result: {
+        ...success,
+        stdout: JSON.stringify([
+          { autoMergeRequest: null, isCrossRepository: true, number: 7 },
+          { autoMergeRequest: null, isCrossRepository: false, number: 42 }
+        ])
+      }
     },
     {
       request: { command: ["gh", "pr", "edit", "42", "--title", title, "--body", body] },
@@ -71,32 +68,32 @@ test("existing pull request is edited and auto-merged only after protection gate
       result: { code: 1, stderr: "not configured", stdout: "" }
     },
     {
-      request: { command: ["gh", "api", "repos/owner/repository/rulesets"] },
+      request: {
+        command: [
+          "gh",
+          "api",
+          "--paginate",
+          "--slurp",
+          "repos/owner/repository/rules/branches/main"
+        ]
+      },
       result: {
-        code: 0,
-        stderr: "",
-        stdout: JSON.stringify([{ enforcement: "active", id: 7, target: "branch" }])
-      }
-    },
-    {
-      request: { command: ["gh", "api", "repos/owner/repository/rulesets/7"] },
-      result: {
-        code: 0,
-        stderr: "",
-        stdout: JSON.stringify({
-          enforcement: "active",
-          rules: [
+        ...success,
+        stdout: JSON.stringify([
+          [],
+          [
             {
               parameters: { required_status_checks: [{ context: "quality" }] },
               type: "required_status_checks"
             }
-          ],
-          target: "branch"
-        })
+          ]
+        ])
       }
     },
     {
-      request: { command: ["gh", "pr", "merge", "42", "--auto", "--squash"] },
+      request: {
+        command: ["gh", "pr", "merge", "42", "--auto", "--squash", "--match-head-commit", "abc123"]
+      },
       result: success
     }
   ]);
@@ -106,7 +103,9 @@ test("existing pull request is edited and auto-merged only after protection gate
       body,
       branch,
       dryRun: false,
+      expectedRemoteTip: "previous",
       labels: ["package"],
+      preserveExisting: false,
       title
     },
     runner,

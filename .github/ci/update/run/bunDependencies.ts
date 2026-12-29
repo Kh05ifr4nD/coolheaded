@@ -5,12 +5,12 @@ import {
   changedFiles,
   currentSystem,
   gitHasChanges,
-  isRecord,
   run,
   writeOutput
 } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 import { readFile } from "node:fs/promises";
 
 function directDependencyVersions(lock: unknown): Readonly<Record<string, string>> {

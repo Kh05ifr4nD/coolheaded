@@ -14,12 +14,6 @@ interface RunOptions {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-interface RunResult {
-  readonly code: number;
-  readonly stderr: string;
-  readonly stdout: string;
-}
-
 class CommandExitError extends Error {
   public readonly request: CommandRequest;
   public readonly result: CommandResult;
@@ -48,7 +42,7 @@ async function run(
   runner: CommandRunner,
   command: readonly string[],
   options: RunOptions = {}
-): Promise<RunResult> {
+): Promise<CommandResult> {
   const [executable, ...args] = command;
   if (executable === undefined) {
     throw new Error("Missing command executable");
@@ -89,7 +83,10 @@ async function gitHasChanges(
   const result = await run(runner, ["git", "diff", "--quiet", ...paths], {
     check: false
   });
-  return result.code !== 0;
+  if (result.code !== 0 && result.code !== 1) {
+    throw new Error(`git diff failed: ${result.stderr}`);
+  }
+  return result.code === 1;
 }
 
 async function changedFiles(runner: CommandRunner): Promise<readonly string[]> {
@@ -116,11 +113,6 @@ async function readJson(path: string): Promise<unknown> {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-async function nixEvalRaw(runner: CommandRunner, expr: string): Promise<string> {
-  const result = await run(runner, ["nix", "eval", "--raw", expr], { capture: true });
-  return result.stdout;
-}
-
 async function currentSystem(runner: CommandRunner): Promise<string> {
   const result = await run(
     runner,
@@ -140,22 +132,15 @@ function assertOnlyChangedFiles(
   }
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export {
   CommandExitError,
   assertOnlyChangedFiles,
   changedFiles,
   currentSystem,
   gitHasChanges,
-  isRecord,
-  nixEvalRaw,
   readJson,
   run,
   writeOutput,
   writeStderr,
   writeStdout
 };
-export type { RunResult };

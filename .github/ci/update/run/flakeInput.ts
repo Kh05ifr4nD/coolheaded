@@ -10,29 +10,13 @@ import {
   changedFiles,
   currentSystem,
   gitHasChanges,
-  isRecord,
   readJson,
   run,
   writeOutput
 } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
-
-async function lockedRevision(name: string, lockFilePath: string): Promise<string> {
-  const lock = await readJson(lockFilePath);
-  if (!isRecord(lock) || !isRecord(lock["nodes"])) {
-    return "unknown";
-  }
-
-  const node = lock["nodes"][name];
-  if (!isRecord(node) || !isRecord(node["locked"])) {
-    return "unknown";
-  }
-
-  const { locked } = node;
-  const { rev } = locked;
-  return typeof rev === "string" ? rev.slice(0, 8) : "unknown";
-}
+import { flakeInputRevision } from "coolheadedCi/update/discover/flakeInput.ts";
 
 async function repairBunSnapshotHashIfNeeded(
   system: string,
@@ -73,7 +57,7 @@ async function runFlakeInput(
     (file: string): boolean => file === "flake.lock" || file === BUN_SNAPSHOT_HASH_FILE_PATH
   );
   await writeOutput("updated", "true");
-  await writeOutput("newVersion", await lockedRevision(name, lockFilePath));
+  await writeOutput("newVersion", flakeInputRevision(await readJson(lockFilePath), name));
   await writeOutput("changelog", "");
 }
 

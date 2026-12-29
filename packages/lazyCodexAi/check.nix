@@ -1,4 +1,5 @@
 {
+  homeManager,
   lib,
   package,
   pkgs,
@@ -7,105 +8,28 @@
 
 let
   system = pkgs.stdenv.hostPlatform.system;
-  fakeHomeManagerModulesPath = "/home-manager/modules";
   testHome = "/tmp/lazycodex-ai-home-module-${
     builtins.substring 0 12 (builtins.hashString "sha256" package.outPath)
   }";
   codexHome = "${testHome}/.codex";
   statePackage = "state/lazycodex-ai-package";
   stateInstallFingerprint = "state/lazycodex-ai-install-fingerprint";
+  stateCodexHome = "state/lazycodex-ai-codex-home";
 
   lazyCodexAiModule = import ../../homeModules/lazyCodexAi.nix {
     self.packages.${system}.lazyCodexAi = package;
   };
-  nativeCodexModule =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
-    let
-      cfg = config.programs.codex;
-    in
-    {
-      options.programs.codex = {
-        enable = lib.mkEnableOption "OpenAI Codex";
-        package = lib.mkOption {
-          type = lib.types.package;
-          default = pkgs.codex;
-        };
-        mutableSettings = lib.mkOption {
-          type = lib.types.bool;
-          default = false;
-        };
-        settings = lib.mkOption {
-          type = lib.types.attrsOf lib.types.anything;
-          default = { };
-        };
-      };
-
-      config = lib.mkIf cfg.enable {
-        home.packages = [ cfg.package ];
-        home.activation.codexMutableSettings = lib.mkIf (cfg.mutableSettings && cfg.settings != { }) {
-          after = [ "linkGeneration" ];
-          before = [ ];
-          data = "";
-        };
-      };
-    };
-
-  stubModule = { lib, ... }: {
-    options = {
-      assertions = lib.mkOption {
-        type = lib.types.listOf (
-          lib.types.submodule {
-            options = {
-              assertion = lib.mkOption { type = lib.types.bool; };
-              message = lib.mkOption { type = lib.types.str; };
-            };
-          }
-        );
-        default = [ ];
-      };
-
-      home = {
-        homeDirectory = lib.mkOption { type = lib.types.str; };
-        packages = lib.mkOption {
-          type = lib.types.listOf lib.types.package;
-          default = [ ];
-        };
-        activation = lib.mkOption {
-          type = lib.types.attrsOf lib.types.raw;
-          default = { };
-        };
-        sessionVariables = lib.mkOption {
-          type = lib.types.attrsOf lib.types.str;
-          default = { };
-        };
-        extraBuilderCommands = lib.mkOption {
-          type = lib.types.lines;
-          default = "";
-        };
-      };
-
-    };
-  };
-
   mkEvaluation =
     module:
-    lib.evalModules {
-      specialArgs = {
-        inherit pkgs;
-        modulesPath = fakeHomeManagerModulesPath;
-      };
+    homeManager.lib.homeManagerConfiguration {
+      inherit pkgs;
       modules = [
-        stubModule
-        nativeCodexModule
         lazyCodexAiModule
         {
           home = {
             homeDirectory = testHome;
+            username = "lazycodex-test";
+            stateVersion = "26.05";
           };
         }
         module
@@ -137,9 +61,10 @@ let
     };
   };
   xdgEvaluation = mkEvaluation {
-    home.sessionVariables.CODEX_HOME = "${testHome}/.config/codex";
+    home.preferXdgDirectories = true;
     programs.lazyCodexAi = {
       enable = true;
+      codexAutonomous = false;
       context7 = false;
     };
   };
@@ -176,11 +101,18 @@ let
   autonomousLazyActivation = autonomousEvaluation.config.home.activation.lazyCodexAi;
   retainedLazyActivation = retainedEvaluation.config.home.activation.lazyCodexAi;
 
+  immutableSettings = mkEvaluation {
+    programs.lazyCodexAi = {
+      enable = true;
+      context7 = false;
+    };
+    programs.codex.mutableSettings = false;
+  };
   commonAssertions = [
+    (!(builtins.tryEval immutableSettings.activationPackage.drvPath).success)
     (lib.all (assertion: assertion.assertion) activeConfig.assertions)
     activeConfig.programs.codex.enable
     (activeConfig.programs.codex.package == pkgs.codex)
-    (lib.length activeConfig.home.packages == 2)
     (lib.elem package activeConfig.home.packages)
     (lib.elem pkgs.codex activeConfig.home.packages)
     (activeEvaluation.options.programs.codex ? settings)
@@ -277,18 +209,20 @@ in
       ${activeConfig.home.extraBuilderCommands}
       test -x "$activeGeneration/${statePackage}/bin/lazycodex-ai"
       test -s "$activeGeneration/${stateInstallFingerprint}"
+      test "$(cat "$activeGeneration/${stateCodexHome}")" = ${lib.escapeShellArg codexHome}
 
       HOME=${testHome} ${activeLazyScript}
       test ! -e "$TMPDIR/activate-lazycodex-ai-parent-trap"
       test -d "$pluginCache"
       test -f "$configFile"
       test -w "$configFile"
+      ${activeConfig.home.activation.codexMutableSettings.data}
       sed -n '/^\[plugins\."omo@sisyphuslabs"\.mcp_servers\.context7\]$/,/^\[/p' "$configFile" \
-        | grep -Fx 'enabled = true'
+        | grep -Fx 'enabled = false'
 
       HOME=${testHome} ${activeLazyScript} "$activeGeneration" "$activeGeneration"
       sed -n '/^\[plugins\."omo@sisyphuslabs"\.mcp_servers\.context7\]$/,/^\[/p' "$configFile" \
-        | grep -Fx 'enabled = true'
+        | grep -Fx 'enabled = false'
 
       idempotentGeneration="$TMPDIR/idempotent-generation"
       idempotentInvocations="$TMPDIR/idempotent-invocations"
@@ -335,6 +269,25 @@ in
       HOME=${testHome} ${disabledLazyScript} "$activeGeneration" "$disabledGeneration"
       test ! -e "$pluginCache"
       ! grep -F 'mcp_servers.context7' "$configFile"
+
+      xdgGeneration="$TMPDIR/xdg-generation"
+      xdgCodexHome=${lib.escapeShellArg "${testHome}/.config/codex"}
+      xdgPluginCache="$xdgCodexHome/plugins/cache/sisyphuslabs/omo"
+      mkdir -p "$xdgGeneration" "${codexHome}/plugins/cache/sisyphuslabs/omo"
+      touch "${codexHome}/plugins/cache/sisyphuslabs/omo/manual-marker"
+      out="$xdgGeneration"
+      ${xdgEvaluation.config.home.extraBuilderCommands}
+      test "$(cat "$xdgGeneration/${stateCodexHome}")" = "$xdgCodexHome"
+      test "$(cat "$xdgGeneration/${stateInstallFingerprint}")" != \
+        "$(cat "$activeGeneration/${stateInstallFingerprint}")"
+      HOME=${testHome} ${mkActivationScript "activate-lazycodex-ai-xdg" xdgEvaluation.config.home.activation.lazyCodexAi.data} \
+        "" "$xdgGeneration"
+      test -d "$xdgPluginCache"
+      HOME=${testHome} ${disabledLazyScript} "$xdgGeneration" "$disabledGeneration"
+      test ! -e "$xdgPluginCache"
+      rm "$xdgGeneration/${stateCodexHome}"
+      HOME=${testHome} ${disabledLazyScript} "$xdgGeneration" "$disabledGeneration"
+      test -e "${codexHome}/plugins/cache/sisyphuslabs/omo/manual-marker"
 
       failureTmp="$TMPDIR/failing-activation"
       mkdir -p "$failureTmp"

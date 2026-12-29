@@ -3,6 +3,7 @@ import type {
   CommandResult,
   CommandRunner
 } from "coolheaded/core/commandRunner.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 
 type ExpectedCommand = Readonly<
   {
@@ -20,10 +21,6 @@ type ExpectedCommand = Readonly<
         }
     )
 >;
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function structurallyEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) {

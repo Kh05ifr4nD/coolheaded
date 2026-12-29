@@ -18,9 +18,8 @@ describe("Git index hardening", (): void => {
   it("rejects symlinks while accepting executables", async (): Promise<void> => {
     await withTemporaryDirectory(async (repositoryRoot: string): Promise<void> => {
       await writeRepositoryFixture(repositoryRoot, {
-        files: [{ contents: "#!/bin/sh\n", path: "executable" }],
-        pathFields: "\texecutable?: #RegularFile\n\tlink?: #RegularFile",
-        requiredFields: "\texecutable?: #RegularFile\n\tlink?: #RegularFile"
+        fields: "\texecutable?: #RegularFile\n\tlink?: #RegularFile",
+        files: [{ contents: "#!/bin/sh\n", path: "executable" }]
       });
       await chmod(`${repositoryRoot}/executable`, EXECUTABLE_MODE);
       await runGit(repositoryRoot, ["add", "executable"]);
@@ -36,9 +35,8 @@ describe("Git index hardening", (): void => {
   it("rejects a gitlink backed by a commit object", async (): Promise<void> => {
     await withTemporaryDirectory(async (repositoryRoot: string): Promise<void> => {
       await writeRepositoryFixture(repositoryRoot, {
-        files: [{ contents: "value\n", path: "tracked" }],
-        pathFields: "\tgitlink?: #RegularFile\n\ttracked?: #RegularFile",
-        requiredFields: "\tgitlink?: #RegularFile\n\ttracked?: #RegularFile"
+        fields: "\tgitlink?: #RegularFile\n\ttracked?: #RegularFile",
+        files: [{ contents: "value\n", path: "tracked" }]
       });
       await runGit(repositoryRoot, ["config", "user.email", "tests@example.invalid"]);
       await runGit(repositoryRoot, ["config", "user.name", "Layout Tests"]);
@@ -60,8 +58,7 @@ describe("Git index hardening", (): void => {
   it("rejects unresolved index stages", async (): Promise<void> => {
     await withTemporaryDirectory(async (repositoryRoot: string): Promise<void> => {
       await writeRepositoryFixture(repositoryRoot, {
-        pathFields: "\tconflict?: #RegularFile",
-        requiredFields: "\tconflict?: #RegularFile"
+        fields: "\tconflict?: #RegularFile"
       });
       const firstOutput = await runGit(repositoryRoot, ["hash-object", "-w", "--stdin"], "first");
       const secondOutput = await runGit(repositoryRoot, ["hash-object", "-w", "--stdin"], "second");

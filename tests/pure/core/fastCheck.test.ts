@@ -107,7 +107,6 @@ describe("fast-check replay support", (): void => {
     const target = defineReplayTarget(
       "tests/pure/core/fastCheck.test.ts",
       "fast-check replay support permits declared replay environment",
-      undefined,
       ["GH_TOKEN", "GITHUB_TOKEN"]
     );
     const failure = capturedFailure(target, {
@@ -125,14 +124,12 @@ describe("fast-check replay support", (): void => {
     for (const [index, unsetEnvironmentVariables] of [
       ["GH_TOKEN,GITHUB_TOKEN"],
       ["GH_TOKEN", "GH_TOKEN"],
-      ["FAST_CHECK_SEED"],
-      ["FAST_CHECK_REPLAY_ARGUMENT"]
+      ["FAST_CHECK_SEED"]
     ].entries()) {
       assertThrows((): void => {
         defineReplayTarget(
           "tests/pure/core/fastCheck.test.ts",
           `fast-check replay support rejects replay environment ${index}`,
-          undefined,
           unsetEnvironmentVariables
         );
       }, InvalidFastCheckEnvironmentError);

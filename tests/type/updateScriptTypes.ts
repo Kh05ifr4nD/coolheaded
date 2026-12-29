@@ -1,6 +1,5 @@
 import {
   UpdateError,
-  requestedOrLatestVersion,
   requestedOrNewerPinVersion,
   updateNewerPinVersion
 } from "coolheaded/core/updateScript.ts";
@@ -34,26 +33,19 @@ function update(): Effect.Effect<void, UpdateVersionError> {
 }
 
 const updateError = new UpdateError("pin");
-const requestedOrLatest = requestedOrLatestVersion([], latest);
 const requestedOrNewer = requestedOrNewerPinVersion([], latest, "pin.json");
 const updated = updateNewerPinVersion([], latest, "pin.json", update);
 type UpdateErrorType = typeof updateError;
-type LatestChannel =
-  typeof requestedOrLatest extends Effect.Effect<unknown, infer ErrorChannel>
-    ? ErrorChannel
-    : never;
 type NewerChannel =
   typeof requestedOrNewer extends Effect.Effect<unknown, infer ErrorChannel> ? ErrorChannel : never;
 type UpdatedChannel =
   typeof updated extends Effect.Effect<unknown, infer ErrorChannel> ? ErrorChannel : never;
 
-expectTypeOf<typeof requestedOrLatest>().toEqualTypeOf<Effect.Effect<string, LatestVersionError>>();
 expectTypeOf<typeof requestedOrNewer>().toEqualTypeOf<
   Effect.Effect<string | undefined, LatestVersionError | UpdateErrorType>
 >();
 expectTypeOf<typeof updated>().toEqualTypeOf<
   Effect.Effect<void, LatestVersionError | UpdateErrorType | UpdateVersionError>
 >();
-expectTypeOf<Error extends LatestChannel ? true : false>().toEqualTypeOf<false>();
 expectTypeOf<Error extends NewerChannel ? true : false>().toEqualTypeOf<false>();
 expectTypeOf<Error extends UpdatedChannel ? true : false>().toEqualTypeOf<false>();

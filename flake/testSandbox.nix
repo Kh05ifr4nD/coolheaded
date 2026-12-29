@@ -35,13 +35,13 @@ pkgs.writeShellApplication {
       write) suite=./tests/integration/write ;;
       *) exit 2 ;;
     esac
-    if [ "$#" -eq 0 ]; then set -- "$suite"; fi
+    if [ "$#" -eq 0 ]; then set -- "$suite" "./tests/host/$mode"; fi
     ${
       if pkgs.stdenv.hostPlatform.isLinux then
         ''
           args=()
           if [[ "$mode" == write ]]; then args+=(--rw "$TMPDIR"); fi
-          for key in TMPDIR COOLHEADED_TEST_ROOT COOLHEADED_GIT FAST_CHECK_SEED FAST_CHECK_RUNS FAST_CHECK_PATH FAST_CHECK_REPLAY_ARGUMENT; do
+          for key in TMPDIR COOLHEADED_TEST_ROOT COOLHEADED_GIT FAST_CHECK_SEED FAST_CHECK_RUNS FAST_CHECK_PATH; do
             if [[ -v "$key" ]]; then args+=(--env "$key"); fi
           done
           ${lib.getExe pkgs.landrun} --ro /proc/self --ro /nix/store \

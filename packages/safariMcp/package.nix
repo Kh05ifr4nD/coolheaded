@@ -8,27 +8,16 @@
 }:
 let
   pin = packageLib.readPin ./pin.json;
-  pname = "safari-mcp";
-  locked = packageLib.lockedNpmSource {
-    inherit
-      fetchNpmDeps
-      jq
-      pin
-      pname
-      ;
-  };
 in
-buildNpmPackage {
-  inherit pname;
-  inherit (pin) version;
-  inherit (locked) src npmDeps postPatch;
-
-  nativeBuildInputs = [
+packageLib.mkLockedNpmPackage {
+  inherit
+    buildNpmPackage
+    fetchNpmDeps
     jq
-    darwin.sigtool
-  ];
-  dontNpmBuild = true;
-  npmInstallFlags = [ "--omit=dev" ];
+    pin
+    ;
+  pname = "safari-mcp";
+  nativeBuildInputs = [ darwin.sigtool ];
 
   postFixup = ''
     packageRoot="$out/lib/node_modules/safari-mcp"
@@ -41,7 +30,6 @@ buildNpmPackage {
       --entitlements "$packageRoot/safari-helper.entitlements" "$packageRoot/safari-helper"
   '';
 
-  doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
     packageRoot="$out/lib/node_modules/safari-mcp"
@@ -74,7 +62,7 @@ buildNpmPackage {
     const transport = new StdioClientTransport({
       command: binary,
       env: {
-        PATH: process.env.PATH,
+        PATH: '/usr/bin:' + process.env.PATH,
         HOME: testHome,
         SAFARI_MCP_QUIET: '1',
         SAFARI_MCP_NO_AUTO_UPGRADE: '1',

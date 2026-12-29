@@ -2,12 +2,14 @@ import {
   UpdateError,
   commandOutput,
   updateNewerPinVersion,
-  writeTextFile
+  writeTextFile,
+  writeTextFiles
 } from "coolheaded/core/updateScript.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { Effect } from "effect";
+import { isRecord } from "coolheaded/core/record.ts";
+import { serializePinJson } from "coolheaded/pin/json.ts";
 import { withTemporaryDirectory } from "coolheaded/core/temporaryDirectory.ts";
-import { writePinJson } from "coolheaded/pin/json.ts";
 
 interface UvLockProjectSection {
   readonly dependencies: readonly string[];
@@ -36,10 +38,6 @@ interface FlakeUvLockUpdate {
   readonly repositoryRootPath: string;
   readonly runner: CommandRunner;
   readonly uvLockFilePath: string;
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isStringArray(value: unknown): value is readonly string[] {
@@ -259,11 +257,11 @@ function updateFlakeUvLock(options: Readonly<FlakeUvLockUpdate>): Effect.Effect<
         (spec: Readonly<UvLockSpec>): Effect.Effect<void, Error> =>
           Effect.flatMap(
             generatedUvLock(options.repositoryRootPath, spec, options.runner),
-            (uvLock: string): Effect.Effect<void> =>
-              Effect.zipRight(
-                writePinJson(options.pinFilePath, { version }),
-                writeTextFile(options.uvLockFilePath, `${uvLock.trim()}\n`)
-              )
+            (uvLock: string): Effect.Effect<void, Error> =>
+              writeTextFiles({
+                [options.pinFilePath]: serializePinJson({ version }),
+                [options.uvLockFilePath]: `${uvLock.trim()}\n`
+              })
           )
       )
   );

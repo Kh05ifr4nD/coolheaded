@@ -1,10 +1,20 @@
+import { Cause, Effect, Exit } from "effect";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
-import { Effect } from "effect";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 import { fileURLToPath } from "node:url";
+import { isRecord } from "coolheaded/core/record.ts";
+import { replaceFiles } from "coolheaded/core/fileTransaction.ts";
 import { semverVersionScheme } from "coolheaded/core/version.ts";
 
 type VersionScheme = typeof semverVersionScheme;
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  return String(error);
+}
 
 class UpdateError extends Error {
   public override readonly name = "UpdateError";
@@ -14,44 +24,22 @@ class UpdateError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function scriptPath(relativePath: string, moduleUrl: string): string {
   return fileURLToPath(new globalThis.URL(relativePath, moduleUrl));
 }
 
-function requestedVersion(
-  args: readonly string[],
-  usage: string
-): Effect.Effect<string, UpdateError> {
-  const [version] = args;
-
-  if (typeof version !== "string" || version.length === 0) {
-    return Effect.fail(new UpdateError(usage));
-  }
-
-  return Effect.succeed(version);
-}
-
-function requestedOrLatestVersion<LatestError extends Error>(
-  args: readonly string[],
-  latestVersion: () => Effect.Effect<string, LatestError>
-): Effect.Effect<string, LatestError> {
-  const [version] = args;
-
-  if (typeof version === "string" && version.length > 0) {
-    return Effect.succeed(version);
-  }
-
-  return latestVersion();
-}
-
-function writeTextFile(path: string, contents: string): Effect.Effect<void> {
-  return Effect.promise(async (): Promise<void> => {
-    await Bun.write(path, contents);
+function writeTextFiles(
+  files: Readonly<Record<string, string>>,
+  operations?: Parameters<typeof replaceFiles>[1]
+): Effect.Effect<void, UpdateError> {
+  return Effect.tryPromise({
+    catch: (error: unknown): UpdateError => new UpdateError(errorMessage(error)),
+    try: (): Promise<void> => replaceFiles(files, operations)
   });
+}
+
+function writeTextFile(path: string, contents: string): Effect.Effect<void, UpdateError> {
+  return writeTextFiles({ [path]: contents });
 }
 
 function readTextFile(path: string): Effect.Effect<string, UpdateError> {
@@ -179,53 +167,34 @@ function commandOutput(
   });
 }
 
-function formatNixFile(runner: CommandRunner, path: string): Effect.Effect<void, UpdateError> {
-  return Effect.asVoid(commandOutput(runner, "nix", ["fmt", "--", path]));
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  return String(error);
-}
-
-async function reportError(error: unknown): Promise<void> {
-  const encodedError = new globalThis.TextEncoder().encode(`${errorMessage(error)}\n`);
+async function reportError(error: string): Promise<void> {
+  const encodedError = new globalThis.TextEncoder().encode(`${error}\n`);
   await Bun.write(Bun.stderr, encodedError);
   globalThis.process.exitCode = 1;
 }
 
-function reportErrorEffect(error: unknown): Effect.Effect<void> {
-  return Effect.promise(async (): Promise<void> => {
-    await reportError(error);
-  });
-}
-
-function runUpdateScript(
+async function runUpdateScript(
   moduleUrl: string,
   program: (args: readonly string[], runner: CommandRunner) => Effect.Effect<void, Error>
-): void {
+): Promise<void> {
   if (Bun.main === fileURLToPath(moduleUrl)) {
-    const updateEffect = program(Bun.argv.slice(2), bunCommandRunner);
-    const reportedEffect = Effect.catchAll(updateEffect, reportErrorEffect);
-
-    Effect.runFork(reportedEffect);
+    const updateEffect = Effect.suspend(() => program(Bun.argv.slice(2), bunCommandRunner));
+    const exit = await Effect.runPromiseExit(updateEffect);
+    if (Exit.isFailure(exit)) {
+      await reportError(Cause.pretty(exit.cause));
+    }
   }
 }
 
 export {
   commandOutput,
-  formatNixFile,
   newerPinVersion,
   readTextFile,
-  requestedOrLatestVersion,
   requestedOrNewerPinVersion,
-  requestedVersion,
   runUpdateScript,
   scriptPath,
   UpdateError,
   updateNewerPinVersion,
-  writeTextFile
+  writeTextFile,
+  writeTextFiles
 };

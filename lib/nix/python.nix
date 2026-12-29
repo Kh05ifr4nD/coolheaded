@@ -2,7 +2,6 @@
   base,
   callPackage,
   callPackages,
-  fetchurl,
   lib,
   pyprojectBuildSystems,
   pyprojectNix,
@@ -11,6 +10,7 @@
 
 let
   inherit (callPackages pyprojectNix.build.util { }) mkApplication;
+  wheel = import ./wheel.nix { inherit lib; };
 
   lockInputProjectName = "coolheaded-lock-input";
   lockInputProjectVersion = "0";
@@ -125,109 +125,6 @@ let
         package
     ) prev;
 
-  mkDarwinWheelOverlay =
-    {
-      python,
-      uvLockPath,
-      maxMacOsMajor ? base.darwinTargetMajorVersion,
-    }:
-    let
-      targetArch = if base.stdenv.hostPlatform.isAarch64 then "arm64" else "x86_64";
-      cpTag = "cp" + builtins.replaceStrings [ "." ] [ "" ] python.pythonVersion;
-      lockPackages = (builtins.fromTOML (builtins.readFile uvLockPath)).package or [ ];
-
-      parseDarwinWheelScore =
-        filename:
-        let
-          stem = lib.removeSuffix ".whl" filename;
-          parts = lib.splitString "-" stem;
-          count = builtins.length parts;
-          abiTag = builtins.elemAt parts (count - 2);
-          platformField = builtins.elemAt parts (count - 1);
-          abiCompatible =
-            abiTag == "abi3" || abiTag == "none" || abiTag == cpTag || lib.hasPrefix "${cpTag}" abiTag;
-          parseTag =
-            tag:
-            let
-              match = builtins.match "macosx_([0-9]+)_([0-9]+)_(arm64|x86_64|universal2)" tag;
-            in
-            if match == null then
-              null
-            else
-              let
-                major = lib.toInt (builtins.elemAt match 0);
-                minor = lib.toInt (builtins.elemAt match 1);
-                arch = builtins.elemAt match 2;
-              in
-              if major <= maxMacOsMajor && (arch == targetArch || arch == "universal2") then
-                (if arch == targetArch then 1000000 else 0) + major * 1000 + minor
-              else
-                null;
-          scores = lib.filter (score: score != null) (map parseTag (lib.splitString "." platformField));
-        in
-        if !(lib.hasSuffix ".whl" filename) || count < 5 || !abiCompatible || scores == [ ] then
-          null
-        else
-          lib.foldl' lib.max (-1) scores;
-
-      wheelFilename = url: lib.last (lib.splitString "/" url);
-
-      bestWheelFor =
-        name: version:
-        let
-          locked = lib.findFirst (
-            package: (package.name or null) == name && (package.version or null) == version
-          ) null lockPackages;
-          candidates =
-            if locked == null then
-              [ ]
-            else
-              lib.filter (entry: entry.score != null) (
-                map (wheel: {
-                  inherit wheel;
-                  score = parseDarwinWheelScore (wheelFilename wheel.url);
-                }) (locked.wheels or [ ])
-              );
-        in
-        if candidates == [ ] then
-          null
-        else
-          lib.foldl' (best: cur: if cur.score > best.score then cur else best) (builtins.head candidates) (
-            builtins.tail candidates
-          );
-    in
-    final: prev:
-    lib.mapAttrs (
-      name: package:
-      if !lib.isDerivation package || !(package ? version) || !(package ? passthru) then
-        package
-      else
-        let
-          currentFormat = package.passthru.format or null;
-          best = bestWheelFor name package.version;
-          currentSrcName = if lib.isAttrs (package.src or null) then package.src.name or "" else "";
-          currentScore = if currentFormat == "wheel" then parseDarwinWheelScore currentSrcName else null;
-          shouldSwitchToWheel =
-            best != null && (currentFormat != "wheel" || (currentScore != null && best.score > currentScore));
-        in
-        if !shouldSwitchToWheel then
-          package
-        else
-          package.overrideAttrs (
-            oldAttrs:
-            {
-              src = fetchurl { inherit (best.wheel) url hash; };
-            }
-            // lib.optionalAttrs (currentFormat != "wheel") {
-              dontStrip = true;
-              nativeBuildInputs = [ final.pyprojectWheelHook ];
-              passthru = oldAttrs.passthru // {
-                format = "wheel";
-              };
-            }
-          )
-    ) prev;
-
   mkUvPythonSet =
     {
       python,
@@ -238,26 +135,27 @@ let
       workspaceRoot ? base.packageDirectory,
     }:
     let
-      workspace = uv2nix.lib.workspace.loadWorkspace (
-        { inherit pyproject workspaceRoot; } // lib.optionalAttrs (uvLock != null) { inherit uvLock; }
-      );
-      overlay = workspace.mkPyprojectOverlay { inherit sourcePreference; };
-      uvLockPath = if uvLock != null then uvLock else workspaceRoot + "/uv.lock";
-      darwinWheelOverlays =
-        lib.optional (base.stdenv.hostPlatform.isDarwin && builtins.pathExists uvLockPath)
-          (mkDarwinWheelOverlay {
-            inherit python uvLockPath;
-          });
+      lock = if uvLock == null then lib.importTOML (workspaceRoot + "/uv.lock") else uvLock;
+      workspace = uv2nix.lib.workspace.loadWorkspace {
+        inherit pyproject workspaceRoot;
+        uvLock =
+          if base.stdenv.hostPlatform.isDarwin then
+            wheel.filterDarwinLock {
+              inherit lock;
+              inherit (python) pythonVersion;
+              inherit (base) darwinMinVersion;
+              targetArch = base.stdenv.hostPlatform.darwinArch;
+            }
+          else
+            lock;
+      };
     in
     (callPackage pyprojectNix.build.packages { inherit python; }).overrideScope (
-      lib.composeManyExtensions (
-        [
-          pyprojectBuildSystems.overlays.wheel
-          overlay
-        ]
-        ++ darwinWheelOverlays
-        ++ [ packageOverrides ]
-      )
+      lib.composeManyExtensions [
+        pyprojectBuildSystems.overlays.wheel
+        (workspace.mkPyprojectOverlay { inherit sourcePreference; })
+        packageOverrides
+      ]
     );
 
   mkUvApplication =
@@ -355,7 +253,6 @@ in
   inherit
     cudaComponent
     isNativeWheel
-    mkDarwinWheelOverlay
     mkLinuxNativeWheelOverlay
     mkUvApplication
     mkUvLockProject

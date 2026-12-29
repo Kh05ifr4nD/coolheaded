@@ -30,7 +30,12 @@ async function outputFixture(): Promise<{
   const previousOutput = Bun.env["GITHUB_OUTPUT"];
   await writeFile(
     lock,
-    JSON.stringify({ nodes: { example: { locked: { rev: "1234567890abcdef" } } } })
+    JSON.stringify({
+      nodes: {
+        example: { locked: { rev: "1234567890abcdef" } },
+        root: { inputs: { example: "example" } }
+      }
+    })
   );
   await writeFile(output, "");
   await writeFile(snapshot, 'hash = "sha256-old=";\n');

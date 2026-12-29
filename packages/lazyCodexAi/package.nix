@@ -18,7 +18,6 @@ let
     url = "https://registry.npmjs.org/@code-yeongyu/comment-checker/-/comment-checker-${commentCheckerPin.version}.tgz";
     hash = commentCheckerPin.packageHash;
   };
-  packageName = "lazycodex-ai";
   packageRoot = "${placeholder "out"}/libexec/lazycodex-ai";
   nodeExecutable = "${nodejs}/bin/node";
   astGrepExecutable = lib.getExe ast-grep;
@@ -29,7 +28,7 @@ let
 in
 packageLib.mkNpmTarballPackage {
   inherit pname;
-  inherit packageName;
+  passthru.allowNonCommercialCache = true;
   changelog =
     { version, ... }: "https://github.com/code-yeongyu/oh-my-openagent/releases/tag/v${version}";
 
@@ -53,6 +52,10 @@ packageLib.mkNpmTarballPackage {
     packageRoot="$out/libexec/lazycodex-ai"
     mkdir -p "$packageRoot" "$out/bin"
     cp -R . "$packageRoot/"
+    docs="$out/share/doc/lazycodex-ai"
+    mkdir -p "$docs"
+    ln -s ../../../libexec/lazycodex-ai/LICENSE.md "$docs/LICENSE.md"
+    echo "Modified by https://github.com/Kh05ifr4nD/coolheaded/tree/main/packages/lazyCodexAi" > "$docs/NOTICE"
     rm -f \
       "$packageRoot/.attrs.json" \
       "$packageRoot/.attrs.sh" \
@@ -112,6 +115,6 @@ packageLib.mkNpmTarballPackage {
   meta = {
     homepage = "https://www.npmjs.com/package/lazycodex-ai";
     license = lib.licenses.sustainableUse;
-    description = "Agent harness for complex codebases";
+    description = "Codex harness adapter for oh-my-openagent";
   };
 }

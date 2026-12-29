@@ -1,44 +1,34 @@
 { config, pkgs }:
 
 let
-  # Oxlint's npm peer dependency outran nixpkgs. Use the upstream backend only during the gap.
-  minimumTsgolint = "7.0.2008";
   oxlint =
-    if
-      pkgs.lib.versionAtLeast pkgs.oxlint.version "1.95.0"
-      && pkgs.lib.versionOlder pkgs.tsgolint.version minimumTsgolint
-    then
-      let
-        inherit (pkgs.stdenv.hostPlatform) system;
-        inherit (builtins.fromJSON (builtins.readFile ../lib/ts/system/targets.json)) targets;
-        platform =
-          (pkgs.lib.findFirst (
-            target: target.system == system
-          ) (throw "Missing npm target for ${system}") targets).npmReleaseTarget;
-        hashes = {
-          darwin-arm64 = "sha512-RXcQ439KXqspwHtw39825cyFmvrkOa1AA2CnqFNNG0pVJB0FdhpfQZsDLjRc/3Mt/uEG0MWOG50Hl09J2Ra9UA==";
-          linux-arm64 = "sha512-CmheyZowc+sbXlZ2ksFrbqR6Mnu+HHheZZKTP3FpDBe64eCp6DzSrjcR2VHRj6mC2UKF1ZO0J8Z1e9Bgji4kKw==";
-          linux-x64 = "sha512-7by4bup5rF9q7i19G6zPDXgywBi3tFB6jGzefoc/BfleNS0Q/eleYpD2SDLmsXzN2hFpDrfAskx7H0WnUtKbtQ==";
-        };
-        backend = pkgs.fetchurl {
-          url = "https://registry.npmjs.org/@oxlint-tsgolint/${platform}/-/${platform}-${minimumTsgolint}.tgz";
-          hash = hashes.${platform};
-        };
-      in
-      pkgs.symlinkJoin {
-        name = "oxlint-${pkgs.oxlint.version}";
-        paths = [ pkgs.oxlint ];
-        nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
-        postBuild = ''
-          mkdir -p "$out/libexec"
-          tar -xzf ${backend} --strip-components=1 -C "$out/libexec" package/tsgolint package/LICENSE
-          wrapProgram "$out/bin/oxlint" \
-            --set OXLINT_TSGOLINT_PATH "$out/libexec/tsgolint"
-        '';
-        inherit (pkgs.oxlint) meta;
-      }
-    else
-      pkgs.oxlint;
+    let
+      backendVersion = "7.0.2008";
+      inherit (pkgs.stdenv.hostPlatform) system;
+      targets = builtins.fromJSON (builtins.readFile ../lib/ts/system/targets.json);
+      platform = targets.${system}.npmReleaseTarget;
+      hashes = {
+        darwin-arm64 = "sha512-RXcQ439KXqspwHtw39825cyFmvrkOa1AA2CnqFNNG0pVJB0FdhpfQZsDLjRc/3Mt/uEG0MWOG50Hl09J2Ra9UA==";
+        linux-arm64 = "sha512-CmheyZowc+sbXlZ2ksFrbqR6Mnu+HHheZZKTP3FpDBe64eCp6DzSrjcR2VHRj6mC2UKF1ZO0J8Z1e9Bgji4kKw==";
+        linux-x64 = "sha512-7by4bup5rF9q7i19G6zPDXgywBi3tFB6jGzefoc/BfleNS0Q/eleYpD2SDLmsXzN2hFpDrfAskx7H0WnUtKbtQ==";
+      };
+      backend = pkgs.fetchurl {
+        url = "https://registry.npmjs.org/@oxlint-tsgolint/${platform}/-/${platform}-${backendVersion}.tgz";
+        hash = hashes.${platform};
+      };
+    in
+    pkgs.symlinkJoin {
+      name = "oxlint-${pkgs.oxlint.version}";
+      paths = [ pkgs.oxlint ];
+      nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+      postBuild = ''
+        mkdir -p "$out/libexec"
+        tar -xzf ${backend} --strip-components=1 -C "$out/libexec" package/tsgolint package/LICENSE
+        wrapProgram "$out/bin/oxlint" \
+          --set OXLINT_TSGOLINT_PATH "$out/libexec/tsgolint"
+      '';
+      inherit (pkgs.oxlint) meta;
+    };
 
   bunDependencies = import ./bunDependencies.nix { inherit pkgs; };
 
@@ -101,7 +91,7 @@ in
     };
 
     bunCheck = bunTaskHook "check" [ pkgs.cue ];
-    bunTest = bunTaskHook "test:runtime" [
+    bunTest = bunTaskHook "\${COOLHEADED_TEST_TASK:-test:runtime}" [
       pkgs.cue
       (import ./testSandbox.nix { inherit pkgs; })
     ];

@@ -1,13 +1,14 @@
-import type { HttpClient, HttpResponse, JsonClient } from "coolheaded/core/httpClient.ts";
+import type { HttpClient, JsonClient } from "coolheaded/core/httpClient.ts";
 import {
   UpdateError,
   runUpdateScript,
   scriptPath,
   updateNewerPinVersion,
-  writeTextFile
+  writeTextFiles
 } from "coolheaded/core/updateScript.ts";
 import { fetchHttpClient, fetchJsonClient } from "coolheaded/core/fetchHttpClient.ts";
 import {
+  fetchText,
   hexSha256ToSRI,
   releaseHashConfig,
   releaseUrlsFromTargets
@@ -15,7 +16,9 @@ import {
 import { Effect } from "effect";
 import { SYSTEM_TARGETS } from "coolheaded/system/target.ts";
 import { calendarVersionScheme } from "coolheaded/core/version.ts";
-import { writePinJson } from "coolheaded/pin/json.ts";
+import { gitHubHeaders } from "coolheaded/source/githubVersion.ts";
+import { isRecord } from "coolheaded/core/record.ts";
+import { serializePinJson } from "coolheaded/pin/json.ts";
 
 const OWNER = "verus-lang";
 const REPO = "verus";
@@ -51,36 +54,6 @@ interface RustToolchainConfig {
   readonly components: ComponentHashes;
   readonly date: string;
   readonly version: string;
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function gitHubHeaders(): Readonly<Record<string, string>> {
-  const token = Bun.env["GH_TOKEN"] ?? Bun.env["GITHUB_TOKEN"];
-  return token === undefined || token.length === 0
-    ? { accept: "application/vnd.github+json" }
-    : {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${token}`
-      };
-}
-
-function decodeUtf8<Response extends HttpResponse>(
-  response: Response
-): Effect.Effect<string, UpdateError> & Readonly<{ readonly response?: Response }> {
-  return Effect.try({
-    catch: (): UpdateError => new UpdateError(`Invalid UTF-8 response from ${response.url}`),
-    try: (): string => new globalThis.TextDecoder("utf8", { fatal: true }).decode(response.body)
-  });
-}
-
-function fetchUtf8Text(url: string, httpClient: HttpClient): Effect.Effect<string, Error> {
-  return Effect.flatMap(
-    httpClient.request({ headers: {}, method: "GET", timeoutMs: REQUEST_TIMEOUT_MS, url }),
-    decodeUtf8
-  );
 }
 
 function parseVerusReleaseEntry(entry: unknown): VerusRelease | undefined {
@@ -252,12 +225,12 @@ function fetchRustToolchainConfig(
 ): Effect.Effect<RustToolchainConfig, Error> {
   return Effect.gen(function* loadToolchain(): Effect.fn.Return<RustToolchainConfig, Error> {
     const toolchainUrl = `https://raw.githubusercontent.com/${OWNER}/${REPO}/release/${binaryVersion}/rust-toolchain.toml`;
-    const toolchainText = yield* fetchUtf8Text(toolchainUrl, httpClient);
+    const toolchainText = yield* fetchText(toolchainUrl, httpClient);
     const toolchainDocument = yield* parseTomlDocument(toolchainText, toolchainUrl);
     const channel = yield* parseRustChannel(toolchainDocument, toolchainUrl);
 
     const manifestUrl = `https://static.rust-lang.org/dist/channel-rust-${channel}.toml`;
-    const manifestText = yield* fetchUtf8Text(manifestUrl, httpClient);
+    const manifestText = yield* fetchText(manifestUrl, httpClient);
     const manifestDocument = yield* parseTomlDocument(manifestText, manifestUrl);
     return yield* parseRustManifest(manifestDocument, channel, manifestUrl);
   });
@@ -290,12 +263,14 @@ function updateVerusRelease(
       releaseHashConfig(release.version, urls, "sha256Digest", httpClient)
     ]);
 
-    yield* writeTextFile(RUST_TOOLCHAIN_FILE_PATH, serializeRustToolchain(toolchain));
-    yield* writePinJson(PIN_FILE_PATH, {
-      binaryVersion: release.binaryVersion,
-      platformPackageHashes: hashConfig.platformPackageHashes,
-      rev: release.rev,
-      version: release.version
+    yield* writeTextFiles({
+      [PIN_FILE_PATH]: serializePinJson({
+        binaryVersion: release.binaryVersion,
+        platformPackageHashes: hashConfig.platformPackageHashes,
+        rev: release.rev,
+        version: release.version
+      }),
+      [RUST_TOOLCHAIN_FILE_PATH]: serializeRustToolchain(toolchain)
     });
   });
 }
@@ -305,17 +280,28 @@ function updateVerusProgram(
   jsonClient: JsonClient,
   httpClient: HttpClient
 ): Effect.Effect<void, Error> {
+  let cachedReleases: readonly VerusRelease[] | null = null;
+  function loadReleases(): Effect.Effect<readonly VerusRelease[], Error> {
+    if (cachedReleases !== null) {
+      return Effect.succeed(cachedReleases);
+    }
+    return Effect.map(fetchVerusReleases(jsonClient), (releases): readonly VerusRelease[] => {
+      cachedReleases = releases;
+      return releases;
+    });
+  }
+
   return updateNewerPinVersion(
     args,
     (): Effect.Effect<string, Error> =>
       Effect.map(
-        fetchVerusReleases(jsonClient),
+        loadReleases(),
         (releases: readonly VerusRelease[]): string => latestVerusRelease(releases).version
       ),
     PIN_FILE_PATH,
     (version: string): Effect.Effect<void, Error> =>
       Effect.flatMap(
-        fetchVerusReleases(jsonClient),
+        loadReleases(),
         (releases: readonly VerusRelease[]): Effect.Effect<void, Error> => {
           const release = releases.find(
             (candidate: Readonly<VerusRelease>): boolean => candidate.version === version
@@ -329,6 +315,6 @@ function updateVerusProgram(
   );
 }
 
-runUpdateScript(import.meta.url, (args) =>
+void runUpdateScript(import.meta.url, (args) =>
   updateVerusProgram(args, fetchJsonClient, fetchHttpClient)
 );

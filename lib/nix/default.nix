@@ -24,20 +24,12 @@ let
       ;
   };
   github = import ./github.nix { inherit base; };
-  npm = import ./npm.nix {
-    inherit
-      base
-      fetchurl
-      lib
-      versionCheckHook
-      ;
-  };
+  npm = import ./npm.nix { inherit base fetchurl lib; };
   python = import ./python.nix {
     inherit
       base
       callPackage
       callPackages
-      fetchurl
       lib
       pyprojectBuildSystems
       pyprojectNix

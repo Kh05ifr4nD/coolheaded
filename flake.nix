@@ -1,5 +1,5 @@
 {
-  description = "";
+  description = "以智能体为中心的开发工具打包 Flake";
 
   nixConfig = {
     extra-substituters = [ "https://cache-nix.kh05ifr4nd.cc" ];
@@ -12,6 +12,10 @@
     flakeParts.url = "github:hercules-ci/flake-parts";
     gitHooksNix = {
       url = "github:cachix/git-hooks.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    homeManager = {
+      url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -39,16 +43,16 @@
   outputs =
     inputs@{
       nixpkgs,
-      pyprojectBuildSystems ? null,
-      pyprojectNix ? null,
+      pyprojectBuildSystems,
+      pyprojectNix,
       self,
-      uv2nix ? null,
+      uv2nix,
       ...
     }:
     let
       inherit (nixpkgs) lib;
       systemConfig = builtins.fromJSON (builtins.readFile ./lib/ts/system/targets.json);
-      supportedSystems = map (target: target.system) systemConfig.targets;
+      supportedSystems = builtins.attrNames systemConfig;
       forAllSystems = lib.genAttrs supportedSystems;
       pkgsFor = forAllSystems (
         system:
@@ -94,9 +98,7 @@
       homeModules =
         let
           modules = nixpkgs.lib.pipe (builtins.readDir ./homeModules) [
-            (nixpkgs.lib.filterAttrs (
-              name: type: name != "default.nix" && type == "regular" && nixpkgs.lib.hasSuffix ".nix" name
-            ))
+            (nixpkgs.lib.filterAttrs (name: type: type == "regular" && nixpkgs.lib.hasSuffix ".nix" name))
             (nixpkgs.lib.mapAttrs' (
               file: _:
               nixpkgs.lib.nameValuePair (nixpkgs.lib.removeSuffix ".nix" file) (
@@ -105,6 +107,6 @@
             ))
           ];
         in
-        modules // { default = import ./homeModules/default.nix { inherit self; }; };
+        modules // { default.imports = builtins.attrValues modules; };
     };
 }

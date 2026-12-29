@@ -1,229 +1,240 @@
 import type {
-  Cell,
-  Log,
-  UpdateFailure,
-  UpdateModel,
-  UpdateReal,
-  UpdateState
-} from "./updateStateContract.ts";
-import {
-  InvalidFastCheckEnvironmentError,
-  assertAsyncProperty,
-  defineReplayTarget,
-  fastCheckConfig
-} from "coolheadedTestSupport/fastCheck.ts";
-import { assert, assertEquals, assertThrows } from "coolheadedTestSupport/assert.ts";
+  CommandRequest,
+  CommandResult,
+  CommandRunner
+} from "coolheaded/core/commandRunner.ts";
+import { assertAsyncProperty, defineReplayTarget } from "coolheadedTestSupport/fastCheck.ts";
+import { assertEquals, assertRejects } from "coolheadedTestSupport/assert.ts";
+import { CommandExitError } from "coolheadedCi/process.ts";
+import { createOrUpdatePullRequest } from "coolheadedCi/update/pullRequest.ts";
 import fc from "fast-check";
-import { observedStates } from "./updateStateOracle.ts";
 import { test } from "bun:test";
-import { updateCommands } from "./updateStateModel.ts";
 
-interface ReplayableCommands extends Iterable<fc.AsyncCommand<UpdateModel, UpdateReal>> {
-  readonly metadataForReplay: () => string;
+const branch = "update/package/example";
+const repository = "owner/repository";
+const success = { code: 0, stderr: "", stdout: "" };
+const interrupted = { code: 1, stderr: "interrupted", stdout: "" };
+const faults = ["commit", "push", "create", "merge", "none"] as const;
+type Fault = (typeof faults)[number];
+type Attempt = Readonly<{ auto: boolean; fault: Fault; version: number }>;
+
+function reply(stdout: string): CommandResult {
+  return { ...success, stdout };
 }
 
-function cell<Value>(initial: Value): Cell<Value> {
-  let value = initial;
-  return {
-    get(): Value {
-      return value;
-    },
-    set(next: Value): void {
-      value = next;
-    }
-  };
-}
+// Model only externally observable Git and PR state. Every retry has a fresh checkout.
+class Remote {
+  public tree: string | null = null;
+  public head: string | null = null;
+  public exists = false;
+  public auto = false;
+  public pushes = 0;
+  public creations = 0;
 
-function log<Value>(initial: readonly Value[] = []): Log<Value> {
-  const values = [...initial];
-  return {
-    add(...items: readonly Value[]): void {
-      values.push(...items);
-    },
-    values(): readonly Value[] {
-      return values;
+  private pr(command: readonly string[], attempt: Attempt, checked: boolean): CommandResult {
+    const argument = command[2] ?? "";
+    const desired = `tree-${attempt.version}`;
+    switch (argument) {
+      case "list": {
+        return reply(
+          JSON.stringify(
+            this.exists
+              ? [{ autoMergeRequest: this.auto ? {} : null, isCrossRepository: false, number: 42 }]
+              : []
+          )
+        );
+      }
+      case "create": {
+        assertEquals(this.tree, desired);
+        assertEquals(this.exists, false);
+        if (attempt.fault === "create") {
+          return interrupted;
+        }
+        this.exists = true;
+        this.creations += 1;
+        return success;
+      }
+      case "edit": {
+        throw new Error("Preserved pull request metadata must remain unchanged");
+      }
+      case "merge": {
+        assertEquals(this.exists, true);
+        if (command.includes("--disable-auto")) {
+          this.auto = false;
+          return success;
+        }
+        assertEquals(checked, true);
+        assertEquals(command.includes("--auto"), true);
+        assertEquals(command[command.indexOf("--match-head-commit") + 1], this.head);
+        if (attempt.fault === "merge") {
+          return interrupted;
+        }
+        this.auto = true;
+        return success;
+      }
+      default: {
+        throw new Error(`Unexpected PR operation: ${argument}`);
+      }
     }
-  };
-}
-
-function state(): { readonly model: UpdateModel; readonly real: UpdateReal } {
-  return {
-    model: {
-      branch: cell(""),
-      history: log<UpdateState>(["clean"]),
-      state: cell<UpdateState>("clean")
-    },
-    real: {
-      failure: cell<UpdateFailure | null>(null),
-      observations: log(),
-      operations: cell(0),
-      outcomes: log()
-    }
-  };
-}
-
-function commandsReplayPath(path: string | null, args: readonly string[]): string | undefined {
-  if (path === null) {
-    if (args.length > 0) {
-      throw new InvalidFastCheckEnvironmentError(
-        "Commands replay argument requires FAST_CHECK_PATH"
-      );
-    }
-    return undefined;
   }
-  const [replayPath] = args;
-  if (
-    args.length !== 1 ||
-    replayPath === undefined ||
-    replayPath.length === 0 ||
-    replayPath.includes("\0")
-  ) {
-    throw new InvalidFastCheckEnvironmentError(
-      "FAST_CHECK_PATH requires one non-empty commands replay argument"
+
+  public async publish(attempt: Attempt, expectedRemoteTip: string | null): Promise<void> {
+    const desired = `tree-${attempt.version}`;
+    let committed = false;
+    let checked = false;
+    const runner: CommandRunner = {
+      run: (request: CommandRequest): Promise<CommandResult> => {
+        const { command } = request;
+        const [executable, action = "", argument = ""] = command;
+        if (executable === "git") {
+          switch (action) {
+            case "ls-remote": {
+              return Promise.resolve(
+                this.head === null
+                  ? { ...success, code: 2 }
+                  : reply(`${this.head}\trefs/heads/${branch}`)
+              );
+            }
+            case "fetch": {
+              assertEquals(command[3], `refs/heads/${branch}`);
+              return Promise.resolve(success);
+            }
+            case "diff": {
+              assertEquals(command[3], "--cached");
+              if (command.length > 4) {
+                assertEquals(command[4], this.head);
+                if (this.tree === desired) {
+                  return Promise.resolve(success);
+                }
+              }
+              return Promise.resolve({ ...success, code: 1 });
+            }
+            case "commit": {
+              if (attempt.fault === "commit") {
+                return Promise.resolve(interrupted);
+              }
+              committed = true;
+              return Promise.resolve(success);
+            }
+            case "push": {
+              assertEquals(committed, true);
+              assertEquals(argument, `--force-with-lease=refs/heads/${branch}:${this.head ?? ""}`);
+              if (!attempt.auto) {
+                assertEquals(this.auto, false);
+              }
+              if (attempt.fault === "push") {
+                return Promise.resolve(interrupted);
+              }
+              this.pushes += 1;
+              this.tree = desired;
+              this.head = `commit-${this.pushes}`;
+              return Promise.resolve(success);
+            }
+            case "rev-parse": {
+              assertEquals(argument, committed ? "HEAD" : "FETCH_HEAD");
+              return Promise.resolve(reply(this.head ?? ""));
+            }
+            default: {
+              throw new Error(`Unexpected Git operation: ${action}`);
+            }
+          }
+        }
+        if (executable === "gh" && action === "api") {
+          checked = true;
+          return Promise.resolve(reply(JSON.stringify({ contexts: ["check"] })));
+        }
+        if (executable !== "gh" || action !== "pr") {
+          throw new Error(`Unexpected operation: ${command.join(" ")}`);
+        }
+        return Promise.resolve(this.pr(command, attempt, checked));
+      }
+    };
+    await createOrUpdatePullRequest(
+      {
+        autoMerge: attempt.auto,
+        body: "",
+        branch,
+        dryRun: false,
+        expectedRemoteTip,
+        labels: [],
+        preserveExisting: true,
+        title: "example"
+      },
+      runner,
+      repository
     );
   }
-  return replayPath;
 }
 
-function isReplayableCommands(
-  commands: Readonly<Iterable<fc.AsyncCommand<UpdateModel, UpdateReal>>>
-): commands is ReplayableCommands {
-  return "metadataForReplay" in commands && typeof commands.metadataForReplay === "function";
-}
-
-function replayableCommands(
-  commands: Readonly<Iterable<fc.AsyncCommand<UpdateModel, UpdateReal>>>
-): ReplayableCommands {
-  if (!isReplayableCommands(commands)) {
-    throw new TypeError("fc.commands omitted replay metadata");
-  }
-  return commands;
-}
-
-function replayArgument(metadata: string): string {
-  const prefix = "replayPath=";
-  if (!metadata.startsWith(prefix)) {
-    throw new TypeError("fc.commands emitted invalid replay metadata");
-  }
-  const value: unknown = JSON.parse(metadata.slice(prefix.length));
-  if (typeof value !== "string" || value.length === 0 || value.includes("\0")) {
-    throw new TypeError("fc.commands emitted invalid replay path");
-  }
-  return value;
-}
-
-const testName = "update control obeys generated legal state transitions";
-const failureObservationCount = 3;
-
-test("update control validates commands replay arguments", (): void => {
-  assert(commandsReplayPath(null, []) === void 0);
-  assertEquals(commandsReplayPath("0", ["opaque:replay"]), "opaque:replay");
-  for (const [path, args] of [
-    [null, ["unexpected"]],
-    ["0", []],
-    ["0", [""]],
-    ["0", ["invalid\0path"]],
-    ["0", ["one", "two"]]
-  ] satisfies readonly (readonly [string | null, readonly string[]])[]) {
-    assertThrows((): void => {
-      commandsReplayPath(path, args);
-    }, InvalidFastCheckEnvironmentError);
-  }
-});
-
-test(testName, async (): Promise<void> => {
-  const config = fastCheckConfig();
-  const replayMetadataArgument = Bun.env["FAST_CHECK_REPLAY_ARGUMENT"];
-  const requestedReplayPath = commandsReplayPath(
-    config.path ?? null,
-    replayMetadataArgument === undefined ? [] : [replayMetadataArgument]
-  );
-  let finalReplayArgument: string | null = null;
-  let maximumOperations = 0;
-  let longestCommands: readonly string[] = [];
-  const reachedStates = new Set<UpdateState>();
+const propertyName =
+  "a successful retry converges after any interruption and never repeats a durable write";
+test(propertyName, async (): Promise<void> => {
+  const attempt = fc.record({
+    auto: fc.boolean(),
+    fault: fc.constantFrom(...faults),
+    version: fc.integer({ max: 3, min: 1 })
+  });
   await assertAsyncProperty(
-    defineReplayTarget("tests/pure/ci/updateState.test.ts", testName, (): string => {
-      if (finalReplayArgument === null) {
-        throw new TypeError("fc.commands omitted final replay path");
-      }
-      return finalReplayArgument;
-    }),
+    defineReplayTarget("tests/pure/ci/updateState.test.ts", propertyName),
     fc.asyncProperty(
-      updateCommands(requestedReplayPath),
-      async (
-        commands: Readonly<Iterable<fc.AsyncCommand<UpdateModel, UpdateReal>>>
-      ): Promise<void> => {
-        const replayable = replayableCommands(commands);
-        const current = state();
-        const commandList = [...replayable];
-        try {
-          await fc.asyncModelRun(
-            (): { readonly model: UpdateModel; readonly real: UpdateReal } => current,
-            commandList
-          );
-        } finally {
-          finalReplayArgument = replayArgument(replayable.metadataForReplay());
-        }
-        const observed = observedStates(
-          current.real.observations.values(),
-          current.real.failure.get()
-        );
-        assertEquals(observed, current.model.history.values());
-        assertEquals(current.real.operations.get(), current.real.outcomes.values().length);
-        const failure = current.real.failure.get();
-        if (failure !== null) {
-          assertEquals(failure.command, "failure(commit)");
-          assertEquals(current.model.state.get(), "stopped");
-          assertEquals(failure.request, {
-            command: ["git", "commit", "--signoff", "-m", "update", "-m", "body"]
-          });
-          assertEquals(failure.result, { code: 1, stderr: "failed", stdout: "" });
-          assertEquals(current.real.observations.values().slice(-failureObservationCount, -1), [
-            {
-              request: { command: ["git", "add", "--update"] },
-              result: { code: 0, stderr: "", stdout: "" }
-            },
-            {
-              request: { command: ["git", "diff", "--cached", "--quiet"] },
-              result: { code: 1, stderr: "", stdout: "" }
+      fc.array(attempt, { maxLength: 12, minLength: 1 }),
+      async (history: readonly Attempt[]): Promise<void> => {
+        const remote = new Remote();
+        const expectedTrees: string[] = [];
+        async function step(index: number): Promise<void> {
+          const next = history[index];
+          if (next === undefined) {
+            return;
+          }
+          const snapshot = remote.head;
+          const desired = `tree-${next.version}`;
+          const changed = desired !== expectedTrees.at(-1);
+          const fails =
+            (changed && (next.fault === "commit" || next.fault === "push")) ||
+            (expectedTrees.length === 0 && next.fault === "create") ||
+            (next.auto && (changed || history[index - 1]?.auto !== true) && next.fault === "merge");
+          if (fails) {
+            await assertRejects(
+              () => remote.publish(next, snapshot),
+              CommandExitError,
+              "interrupted"
+            );
+            if (next.fault === "push" || next.fault === "commit") {
+              assertEquals(remote.tree, expectedTrees.at(-1) ?? null);
             }
-          ]);
-          assertEquals(current.real.observations.values().at(-1), {
-            request: failure.request,
-            result: failure.result
-          });
+          } else {
+            await remote.publish(next, snapshot);
+          }
+          if (changed) {
+            expectedTrees.push(desired);
+          }
+          await remote.publish({ ...next, fault: "none" }, snapshot);
+          assertEquals(remote.tree, desired);
+          assertEquals(remote.auto, next.auto);
+          assertEquals(remote.pushes, expectedTrees.length);
+          assertEquals(remote.creations, 1);
+          await step(index + 1);
         }
-        maximumOperations = Math.max(maximumOperations, current.real.operations.get());
-        const serialized = commandList.map(String);
-        if (serialized.length > longestCommands.length) {
-          longestCommands = serialized;
-        }
-        for (const observedState of observed) {
-          reachedStates.add(observedState);
-        }
+        await step(0);
       }
     )
   );
-  if (config.path === undefined) {
-    assert(maximumOperations > 2);
-    assert(longestCommands.length >= 3);
-    const requiredStates: readonly UpdateState[] = [
-      "absent",
-      "existing",
-      "rebased",
-      "conflicted",
-      "aborted",
-      "fallback",
-      "stopped",
-      "failed",
-      "prCreated",
-      "prEdited",
-      "merged"
-    ];
-    assertEquals(
-      requiredStates.filter((candidate: UpdateState): boolean => !reachedStates.has(candidate)),
-      []
-    );
-  }
+});
+
+test("a stale artifact with a different tree leaves the newer PR and auto-merge untouched", async () => {
+  const remote = new Remote();
+  await remote.publish({ auto: true, fault: "none", version: 1 }, null);
+  const snapshot = remote.head;
+  await remote.publish({ auto: true, fault: "none", version: 2 }, snapshot);
+  const latest = remote.head;
+  await assertRejects(
+    () => remote.publish({ auto: false, fault: "none", version: 3 }, snapshot),
+    Error,
+    "changed since preparation"
+  );
+  assertEquals(remote.head, latest);
+  assertEquals(remote.tree, "tree-2");
+  assertEquals(remote.auto, true);
+  assertEquals(remote.creations, 1);
+  assertEquals(remote.pushes, 2);
 });

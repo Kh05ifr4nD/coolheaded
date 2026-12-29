@@ -72,7 +72,7 @@ else
           forbid("vllm")
           importlib.import_module("mlx.core")
           metalWheel = importlib.metadata.distribution("mlx-metal").read_text("WHEEL")
-          expectedTag = "-macosx_${toString packageLib.darwinTargetMajorVersion}_0_arm64"
+          expectedTag = "-macosx_${builtins.replaceStrings [ "." ] [ "_" ] packageLib.darwinMinVersion}_arm64"
           if metalWheel is None or not any(
               line.startswith("Tag: ") and line.endswith(expectedTag)
               for line in metalWheel.splitlines()

@@ -14,7 +14,8 @@ let
     lib.types.either (lib.types.attrsOf yamlFormat.type) lib.types.path
   );
   configurationSource =
-    name: value: if builtins.isAttrs value then yamlFormat.generate name value else value;
+    name: value:
+    if builtins.isAttrs value && !lib.isDerivation value then yamlFormat.generate name value else value;
 in
 {
   options.programs.ohMyPi = {

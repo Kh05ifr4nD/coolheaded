@@ -2,68 +2,50 @@ name: Cache
 permissions:
   contents: read
 concurrency:
-  group: cache-publish-${{ github.ref }}
+  group: cache-r2
   cancel-in-progress: false
 on:
   push:
     branches:
       - main
+  schedule:
+    - cron: "43 5 * * *"
   workflow_dispatch:
     inputs:
       checks:
-        description: "Space-separated checks.<system> attr names to build and publish"
+        description: "Space-separated package names eligible for cache publication"
         required: false
         default: ""
       activateAllChecks:
-        description: "Build and publish all packages across supported runners"
+        description: "Build and publish all eligible packages across supported runners"
         required: false
         type: boolean
         default: false
 jobs:
   planPublish:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.activateAllChecks || inputs.checks != ''))
+    if: github.ref == 'refs/heads/main'
+    environment: cache-publish
     runs-on: ubuntu-24.04
     outputs:
-      hasTargets: ${{ steps.group.outputs.hasTargets }}
-      matrix: ${{ steps.group.outputs.matrix }}
+      revision: ${{ steps.checkout.outputs.commit }}
+      hasTargets: ${{ steps.discover.outputs.hasTargets }}
+      matrix: ${{ steps.discover.outputs.matrix }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          ref: main
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - id: discover
         env:
           ACTIVATE_ALL_CHECKS: ${{ github.event_name == 'workflow_dispatch' && inputs.activateAllChecks }}
           CHECKS: ${{ inputs.checks }}
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
-        run: nix develop -c bun run .github/ci/impact.ts
-      - id: group
-        env:
-          DISCOVER_MATRIX: ${{ steps.discover.outputs.matrix }}
-        run: |
-          grouped="$(nix shell --inputs-from . nixpkgs#bun -c bun -e '
-            const raw = JSON.parse(Bun.env["DISCOVER_MATRIX"] || "{\"include\":[]}");
-            const bySystem = new Map();
-            for (const entry of raw.include || []) {
-              const existing = bySystem.get(entry.system) || { runner: entry.runner, system: entry.system, names: [] };
-              existing.names.push(entry.name);
-              bySystem.set(entry.system, existing);
-            }
-            const include = [...bySystem.values()].map(({ runner, system, names }) => ({
-              runner,
-              system,
-              checks: [...new Set(names)].sort().join(" ")
-            }));
-            console.log(JSON.stringify({ include }));
-          ')"
-          if [ "$grouped" = '{"include":[]}' ]; then
-            echo "hasTargets=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "hasTargets=true" >> "$GITHUB_OUTPUT"
-          fi
-          echo "matrix=$grouped" >> "$GITHUB_OUTPUT"
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: nix shell --inputs-from . nixpkgs#bun -c bun run .github/ci/cache.ts
   publishSystemCache:
     needs: planPublish
     if: needs.planPublish.outputs.hasTargets == 'true'
@@ -79,6 +61,7 @@ jobs:
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.planPublish.outputs.revision }}
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
@@ -102,12 +85,11 @@ jobs:
       - name: Publish verified package closures to Cloudflare R2
         env:
           ACTIVATED_CHECKS: ${{ matrix.checks }}
-          GIT_REV: ${{ github.sha }}
+          GIT_REV: ${{ needs.planPublish.outputs.revision }}
           NIX_SIGNING_PRIVATE_KEY: ${{ secrets.NIX_SIGNING_PRIVATE_KEY }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          REPO_NAME: coolheaded
           TARGET_SYSTEM: ${{ matrix.system }}
         run: nix shell --inputs-from . nixpkgs#bun -c bun run .github/cache/push.ts

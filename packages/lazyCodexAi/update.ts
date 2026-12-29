@@ -3,26 +3,24 @@ import {
   readTextFile,
   runUpdateScript,
   scriptPath,
-  updateNewerPinVersion
+  updateNewerPinVersion,
+  writeTextFiles
 } from "coolheaded/core/updateScript.ts";
 import { Effect } from "effect";
 import { SUPPORTED_SYSTEMS } from "coolheaded/system/target.ts";
 import { fetchJsonClient } from "coolheaded/core/fetchHttpClient.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 import { latestNpmVersion } from "coolheaded/source/version.ts";
 import { npmPackageHashConfig } from "coolheaded/npm/packageHash.ts";
 import { parseSriHash } from "coolheaded/pin/sriHash.ts";
 import { prepareNpmTarballWorkspace } from "coolheaded/npm/lock.ts";
 import { semverVersionScheme } from "coolheaded/core/version.ts";
+import { serializePinJson } from "coolheaded/pin/json.ts";
 import { withTemporaryDirectory } from "coolheaded/core/temporaryDirectory.ts";
-import { writePinJson } from "coolheaded/pin/json.ts";
 
 const PACKAGE_NAME = "lazycodex-ai";
 const PIN_FILE_PATH = scriptPath("pin.json", import.meta.url);
 const COMMENT_CHECKER_PIN_PATH = scriptPath("commentChecker.json", import.meta.url);
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function commentCheckerPin(
   contents: string
@@ -49,7 +47,7 @@ function commentCheckerPin(
   });
 }
 
-runUpdateScript(import.meta.url, (args, runner) =>
+void runUpdateScript(import.meta.url, (args, runner) =>
   updateNewerPinVersion(
     args,
     () => latestNpmVersion(PACKAGE_NAME, fetchJsonClient),
@@ -74,11 +72,13 @@ runUpdateScript(import.meta.url, (args, runner) =>
             systems: SUPPORTED_SYSTEMS,
             version
           });
-          yield* writePinJson(COMMENT_CHECKER_PIN_PATH, {
-            packageHash: dependency.hash,
-            version: dependency.version
+          yield* writeTextFiles({
+            [COMMENT_CHECKER_PIN_PATH]: serializePinJson({
+              packageHash: dependency.hash,
+              version: dependency.version
+            }),
+            [PIN_FILE_PATH]: serializePinJson(pin)
           });
-          yield* writePinJson(PIN_FILE_PATH, pin);
         })
       )
   )

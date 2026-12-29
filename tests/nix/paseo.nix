@@ -1,7 +1,7 @@
 {
   lib,
   pkgs,
-  homeManager ? null,
+  homeManager,
   module ? ../../homeModules/paseo.nix,
 }:
 
@@ -224,10 +224,8 @@ pkgs.runCommand "paseo-home-module-check"
   }
   ''
     jq -e --argjson expected "$expected" '. == $expected' ${builtins.head triggers}
-    ${lib.optionalString (homeManager != null) (
-      pkgs.callPackage ./paseoActivation.nix {
-        inherit homeManager paseoModule;
-      }
-    )}
+    ${pkgs.callPackage ./paseoActivation.nix {
+      inherit homeManager paseoModule;
+    }}
     cp ${builtins.head triggers} "$out"
   ''

@@ -9,35 +9,11 @@ package layout
 
 #PackageDirectory: #Directory & {
 	"package.nix"!: #RegularFile
+	"pin.json"!:    #RegularFile
 	"update.ts"!:   #RegularFile
 }
 
-#LayoutPath: {
-	".agents"?:   #Directory
-	".github"?:   #Directory
-	flake?:       #Directory
-	homeModules?: #Directory
-	lib?:         #Directory
-	packages?: {
-		[=~"^[a-z][A-Za-z0-9-]*$"]: #PackageDirectory
-	}
-	tests?: #Directory
-
-	".gitignore"?:      #RegularFile
-	"bunfig.toml"?:     #RegularFile
-	".oxlintrc.jsonc"?: #RegularFile
-	"AGENTS.md"?:       #RegularFile
-	"README.md"?:       #RegularFile
-	"package.json"?:    #RegularFile
-	"bun.lock"?:        #RegularFile
-	"flake.lock"?:      #RegularFile
-	"flake.nix"?:       #RegularFile
-	"layout.cue"?:      #RegularFile
-	"tsReset.d.ts"?:    #RegularFile
-	"tsconfig.json"?:   #RegularFile
-}
-
-#Layout: #LayoutPath & {
+#Layout: {
 	".agents"!:   #Directory
 	".github"!:   #Directory
 	flake!:       #Directory

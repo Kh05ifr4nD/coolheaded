@@ -4,16 +4,18 @@ import {
   readTextFile,
   scriptPath,
   updateNewerPinVersion,
-  writeTextFile
+  writeTextFile,
+  writeTextFiles
 } from "coolheaded/core/updateScript.ts";
 import { generatedNpmPackageLock, prepareNpmTarballWorkspace } from "coolheaded/npm/lock.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { Effect } from "effect";
 import type { JsonClient } from "coolheaded/core/httpClient.ts";
 import type { SupportedSystem } from "coolheaded/system/target.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 import { latestNpmVersion } from "coolheaded/source/version.ts";
 import { npmPackageHashConfig } from "coolheaded/npm/packageHash.ts";
-import { writePinJson } from "coolheaded/pin/json.ts";
+import { serializePinJson } from "coolheaded/pin/json.ts";
 
 interface NpmTarballPackageUpdate {
   readonly args: readonly string[];
@@ -24,10 +26,6 @@ interface NpmTarballPackageUpdate {
   readonly runner: CommandRunner;
   readonly systems: readonly SupportedSystem[];
   readonly tarballBaseName?: string;
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function withoutDependencies(
@@ -176,13 +174,13 @@ function updateNpmTarballPackage(options: NpmTarballPackageUpdate): Effect.Effec
           })
         }),
         ({ npmLock, packageConfig }): Effect.Effect<void, Error> =>
-          Effect.zipRight(
-            writePinJson(pinFilePath, {
+          writeTextFiles({
+            [packageLockFilePath]: npmLock.packageLock,
+            [pinFilePath]: serializePinJson({
               ...packageConfig,
               npmVendorHash: npmLock.npmVendorHash
-            }),
-            writeTextFile(packageLockFilePath, npmLock.packageLock)
-          )
+            })
+          })
       )
   );
 }
