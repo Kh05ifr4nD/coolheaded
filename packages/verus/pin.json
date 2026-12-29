@@ -1,10 +1,10 @@
 {
-  "version": "2026.12.20",
-  "binaryVersion": "0.2026.12.20.7c69201",
-  "rev": "7c69201",
+  "version": "2026.12.27",
+  "binaryVersion": "0.2026.12.27.fb52791",
+  "rev": "fb52791",
   "platformPackageHashes": {
-    "aarch64-darwin": "sha256-K00XNpyOjhnSBFXNqKwFdoXA8HNUg+qWT5n0x7pWYnw=",
-    "aarch64-linux": "sha256-Vqfo4GXoa4+wUy9VQ8cpAGH4yGsHiNFd+LaosfIruKo=",
-    "x86_64-linux": "sha256-6trvF5I0Pnu4wiDWNBHSKNiYCF9aZrynnhV1TPRDs2U="
+    "aarch64-darwin": "sha256-mqMQBsk+AQM5sD6rzuWBJeoekv3zGBai1QeIRi63IM0=",
+    "aarch64-linux": "sha256-3b533a1dS3kMDK1We0WhRFuqs7wSM1F4eRRn9+Ij96I=",
+    "x86_64-linux": "sha256-W6lJfy+Qz2UrOs7UtcslnKxjRbafR8THBMaocC54rHU="
   }
 }
