@@ -55,11 +55,7 @@ packageLib.mkNpmTarballPackage {
     docs="$out/share/doc/lazycodex-ai"
     mkdir -p "$docs"
     ln -s ../../../libexec/lazycodex-ai/LICENSE.md "$docs/LICENSE.md"
-    cat > "$docs/NOTICE" <<'EOF'
-    Modified by Coolheaded for Nix. This build uses packaged runtimes, adapts
-    installer and cleanup behavior, and removes Windows-only Git Bash integration.
-    Distributed free of charge for non-commercial purposes. See LICENSE.md.
-    EOF
+    echo "Modified by https://github.com/Kh05ifr4nD/coolheaded/tree/main/packages/lazyCodexAi" > "$docs/NOTICE"
     rm -f \
       "$packageRoot/.attrs.json" \
       "$packageRoot/.attrs.sh" \
@@ -119,6 +115,6 @@ packageLib.mkNpmTarballPackage {
   meta = {
     homepage = "https://www.npmjs.com/package/lazycodex-ai";
     license = lib.licenses.sustainableUse;
-    description = "Agent harness for complex codebases";
+    description = "Codex harness adapter for oh-my-openagent";
   };
 }
