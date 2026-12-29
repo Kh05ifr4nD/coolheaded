@@ -28,6 +28,8 @@ else
           "mineru[torch,full]==${pin.version}"
           "mineru-vl-utils[mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'"
         ];
+        # MLX 0.33 dropped macOS 14 wheels and requires the matching mlx-metal version.
+        constraintDependencies = [ "mlx<0.33; sys_platform == 'darwin'" ];
         extraBuildDependencies = {
           jieba = [ "setuptools" ];
         };
