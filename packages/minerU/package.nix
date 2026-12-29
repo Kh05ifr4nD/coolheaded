@@ -110,13 +110,12 @@ else
     nativeOverrides =
       final: prev:
       let
-        dependsOnTorch = oldAttrs: {
+        dependsOn = dependencies: oldAttrs: {
           passthru = oldAttrs.passthru // {
-            dependencies = oldAttrs.passthru.dependencies // {
-              torch = [ ];
-            };
+            dependencies = oldAttrs.passthru.dependencies // dependencies;
           };
         };
+        dependsOnTorch = dependsOn { torch = [ ]; };
       in
       packageLib.overrideIfPresent prev (
         {
@@ -142,6 +141,11 @@ else
               rm -f "$out/${sitePackages}/build_backend.py"
             '';
           };
+          nccl-extensions = dependsOn (
+            lib.filterAttrs (
+              name: _: packageLib.cudaComponent name == "nvidia-nccl"
+            ) prev.torch.passthru.dependencies
+          );
           torch-c-dlpack-ext = oldAttrs: {
             postInstall = (oldAttrs.postInstall or "") + ''
               rm -f "$out/${sitePackages}/build_backend.py"
