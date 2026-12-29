@@ -46,6 +46,14 @@ function safePath(root, target) {
   return true;
 }
 
+/** @param {string} file @param {string} [root] @returns {string} */
+function checkedPath(file, root = path.dirname(file)) {
+  if (!safePath(root, file)) {
+    throw new Error(`Refusing unsafe Codex path: ${file}`);
+  }
+  return file;
+}
+
 /** @param {string} file @param {{skipSpecial?: boolean}} options @returns {string | null} */
 function regularText(file, { skipSpecial = false } = {}) {
   try {
@@ -95,17 +103,12 @@ function agentHashes(agents) {
 }
 
 /**
- * Old manifests recorded paths only. Match the original template or the
- * upstream receipt for the generated default role before adopting a file.
+ * Old manifests recorded paths only. Match the original template before adopting a file.
  * @param {string} root
  * @param {string} name
- * @param {string} agents
  * @returns {string | null}
  */
-function legacyDigest(root, name, agents) {
-  if (name === "default.toml") {
-    return regularText(path.join(agents, ".lazycodex-default.sha256"));
-  }
+function legacyDigest(root, name) {
   const components = path.join(root, "components");
   if (fs.lstatSync(components, { throwIfNoEntry: false })?.isDirectory() !== true) {
     return null;
@@ -145,13 +148,15 @@ function ownedAgents(home, manifest) {
     if (
       typeof file === "string" &&
       file.endsWith(".toml") &&
+      // The installer tracks its generated default role separately by receipt.
+      file !== path.join(directory, "default.toml") &&
       file === path.join(directory, path.basename(file)) &&
       safePath(home, file)
     ) {
       const name = path.basename(file);
       const expected =
         receipt.nixAgentHashes === undefined
-          ? legacyDigest(path.dirname(manifest), name, directory)
+          ? legacyDigest(path.dirname(manifest), name)
           : receipt.nixAgentHashes?.[name];
       if (typeof expected === "string" && expected === digest(file)) {
         owned.set(file, expected);
@@ -218,4 +223,12 @@ function agentName(file) {
   return path.basename(file, ".toml");
 }
 
-export { agentHashes, agentName, cleanupConfig, ownedAgents, removeOwnedAgents, safePath };
+export {
+  agentHashes,
+  agentName,
+  checkedPath,
+  cleanupConfig,
+  ownedAgents,
+  removeOwnedAgents,
+  safePath
+};
