@@ -1,4 +1,5 @@
 import type { NarinfoIndexEntry, ObjectStore, PinRecord, R2ObjectInfo } from "./types.ts";
+import { buildReachability, computeGcPlan } from "./plan.ts";
 import { createR2ConfigFromEnv, createR2ObjectStore } from "./objectStore.ts";
 import {
   extractStoreHash,
@@ -9,7 +10,6 @@ import {
   validatePinRecord
 } from "./r2.ts";
 import { cacheManifest } from "./outputs.ts";
-import { computeGcPlan } from "./plan.ts";
 import { isRecord } from "coolheaded/core/record.ts";
 import { writeStdout } from "coolheadedCi/process.ts";
 
@@ -22,7 +22,7 @@ const INDEX_KEY = "_gc/index.json";
 const PIN_PREFIX = "_gc/pins/";
 const TOMBSTONES_KEY = "_gc/tombstones.json";
 
-type PinMap<Value> = Readonly<ReadonlyMap<string, Value>>;
+type PinMap = Readonly<ReadonlyMap<string, PinRecord>>;
 type GcStore = Pick<ObjectStore, "delete" | "list" | "readText" | "writeText">;
 
 interface CliOptions {
@@ -146,7 +146,7 @@ function parsePinJson(text: string, key: string): PinRecord {
 async function loadPins(
   store: GcStore,
   pinObjects: readonly { readonly key: string }[]
-): Promise<PinMap<PinRecord>> {
+): Promise<PinMap> {
   const entries = await runConcurrent(pinObjects, IO_CONCURRENCY, async (object) => {
     const text = await store.readText(object.key);
     if (text === null) {
@@ -162,8 +162,8 @@ async function loadPins(
 }
 
 function selectPins(
-  allPins: PinMap<PinRecord>,
-  manifest: PinMap<readonly string[]>
+  allPins: PinMap,
+  manifest: Readonly<ReadonlySet<string>>
 ): { pins: PinRecord[]; retiredPinKeys: string[] } {
   if (manifest.size === 0) {
     throw new Error("Fail-closed abort: empty cache manifest");
@@ -177,15 +177,9 @@ function selectPins(
       pins.push(pin);
     }
   }
-  for (const [key, roots] of manifest) {
+  for (const key of manifest) {
     if (allPins.get(key)?.repo !== "coolheaded") {
       throw new Error(`Fail-closed abort: missing published pin ${key}`);
-    }
-    if (roots.length === 0 || new Set(roots).size !== roots.length) {
-      throw new Error(`Fail-closed abort: invalid manifest roots for ${key}`);
-    }
-    for (const root of roots) {
-      extractStoreHash(root);
     }
   }
   return { pins, retiredPinKeys: retiredPinKeys.toSorted() };
@@ -231,7 +225,7 @@ async function loadIndex(
 async function runGc(
   store: GcStore,
   options: CliOptions,
-  manifest: PinMap<readonly string[]>,
+  manifest: Readonly<ReadonlySet<string>>,
   nowMs = Date.now()
 ): Promise<Readonly<Record<string, number | boolean | readonly string[]>>> {
   const objects = await store.list();
@@ -255,7 +249,7 @@ async function runGc(
   };
   if (retiredPinKeys.length > 0) {
     // Check the entire published graph before releasing any of its roots.
-    computeGcPlan({ ...input, pins: [...allPins.values()] });
+    buildReachability({ ...input, pins: [...allPins.values()] });
   }
   const plan = computeGcPlan({ ...input, pins });
   if (!options.dryRun) {

@@ -1,4 +1,4 @@
-import type { ObjectStore, R2Config } from "./types.ts";
+import type { ObjectStore, PackageOutputs, R2Config } from "./types.ts";
 import { createR2ConfigFromEnv, createR2ObjectStore, requireEnv } from "./objectStore.ts";
 import { extractStoreHash, parseNarinfo, pinKey, runConcurrent } from "./r2.ts";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -14,7 +14,6 @@ const IO_CONCURRENCY = 16;
 const KEY_MODE = 0o600;
 type Store = Pick<ObjectStore, "readText" | "size" | "writeText">;
 type RepairStore = Store & Pick<ObjectStore, "writeFile">;
-type PackageOutputs = Awaited<ReturnType<typeof packageOutputs>>;
 type Publication = Readonly<{ gitRev: string; outputs: PackageOutputs; system: string }>;
 
 function metadataKey(path: string): string {
@@ -53,7 +52,7 @@ async function repairPaths(
     if ((await store.size(info.url)) !== info.fileSize) {
       await store.writeFile(info.url, nodePath.join(directory, info.url));
     }
-    await store.writeText(key, text);
+    await store.writeText(key, text, "text/x-nix-narinfo");
   });
 }
 

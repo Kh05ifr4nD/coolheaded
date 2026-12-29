@@ -1,3 +1,4 @@
+import type { ObjectStore, PackageOutputs } from "coolheadedCache/types.ts";
 import { checkMatrix, checksFromInput } from "./impact.ts";
 import { createR2ConfigFromEnv, createR2ObjectStore } from "coolheadedCache/objectStore.ts";
 import { inventory, traceClosure } from "coolheadedCache/plan.ts";
@@ -7,7 +8,6 @@ import {
   runConcurrent,
   validatePinRecord
 } from "coolheadedCache/r2.ts";
-import type { ObjectStore } from "coolheadedCache/types.ts";
 import { SYSTEM_TARGETS } from "coolheaded/system/target.ts";
 import { loadIndex } from "coolheadedCache/gc.ts";
 import { packageOutputs } from "coolheadedCache/outputs.ts";
@@ -18,7 +18,7 @@ type PinReader = Pick<ObjectStore, "readText">;
 // Each verified pin is an independent receipt, even after a partially failed batch.
 async function unpublished(
   system: string,
-  outputs: Awaited<ReturnType<typeof packageOutputs>>,
+  outputs: PackageOutputs,
   store: PinReader,
   snapshot?: ReturnType<typeof inventory>
 ): Promise<readonly string[]> {

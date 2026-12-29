@@ -1,10 +1,9 @@
 import { extractStoreHash, pinKey } from "./r2.ts";
+import type { PackageOutputs } from "./types.ts";
 import { SUPPORTED_SYSTEMS } from "coolheaded/system/target.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 import { isRecord } from "coolheaded/core/record.ts";
 import { run } from "coolheadedCi/process.ts";
-
-type PackageOutputs = Readonly<Record<string, readonly string[]>>;
 
 function storePaths(value: unknown): readonly string[] {
   if (!Array.isArray(value)) {
@@ -51,21 +50,17 @@ async function packageOutputs(system: string): Promise<PackageOutputs> {
   return outputs;
 }
 
-async function cacheManifest(): Promise<ReadonlyMap<string, readonly string[]>> {
+async function cacheManifest(): Promise<ReadonlySet<string>> {
   const systems = await Promise.all(
     SUPPORTED_SYSTEMS.map(async (system) => {
-      const outputs = Object.entries(await packageOutputs(system));
+      const outputs = Object.keys(await packageOutputs(system));
       if (outputs.length === 0) {
         throw new Error(`Empty cache manifest for ${system}`);
       }
-      return outputs.map(
-        ([name, roots]: readonly [string, readonly string[]]) =>
-          [pinKey("coolheaded", system, name), roots] as const
-      );
+      return outputs.map((name) => pinKey("coolheaded", system, name));
     })
   );
-  return new Map(systems.flat());
+  return new Set(systems.flat());
 }
 
 export { cacheManifest, packageOutputs, storePaths };
-export type { PackageOutputs };

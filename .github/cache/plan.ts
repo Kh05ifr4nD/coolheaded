@@ -146,4 +146,4 @@ function computeGcPlan(input: GcPlanInput): GcPlan {
   };
 }
 
-export { computeGcPlan, inventory, traceClosure };
+export { buildReachability, computeGcPlan, inventory, traceClosure };

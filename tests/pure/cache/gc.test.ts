@@ -353,7 +353,7 @@ const current = pin();
 const retired = { ...pin([hashAt(1)]), system: "x86_64-linux" };
 const currentKey = pinKey(current.repo, current.system, current.package);
 const retiredKey = pinKey(retired.repo, retired.system, retired.package);
-const manifest = new Map([[currentKey, current.rootStorePaths]]);
+const manifest = new Set([currentKey]);
 
 function metadata(hash: string, url: string, refs: readonly string[] = []): string {
   return `StorePath: /nix/store/${hash}-pkg\nURL: ${url}\nFileSize: ${BYTE_SIZE}\nReferences: ${refs.join(" ")}\n`;
@@ -436,7 +436,7 @@ test(retirement, async (): Promise<void> => {
       choices,
       async (edges: readonly (readonly number[])[], roles: readonly string[]) => {
         const objects = new Map<string, string>();
-        const expected = new Map<string, readonly string[]>();
+        const expected = new Set<string>();
         const roots: number[] = [];
         const keys: string[] = [];
         const released: string[] = [];
@@ -460,8 +460,7 @@ test(retirement, async (): Promise<void> => {
           );
           objects.set(`nar/${hash}`, "archive");
           if (role === "current") {
-            // The published version is older than the one in the manifest.
-            expected.set(key, [`/nix/store/${hashAt(0)}-next`]);
+            expected.add(key);
           }
           if (role === "retired") {
             released.push(key);
@@ -502,18 +501,12 @@ test("GC rejects incomplete publications, invalid pins and damaged closures befo
     ["nar/retired", "retired"]
   ]);
   const { store, writes } = memoryStore(objects);
-  await assertRejects(() => runGc(store, options, new Map(), NOW), Error, "empty cache manifest");
+  await assertRejects(() => runGc(store, options, new Set(), NOW), Error, "empty cache manifest");
   const missing = pinKey("coolheaded", current.system, "missing");
   await assertRejects(
-    () => runGc(store, options, new Map([...manifest, [missing, current.rootStorePaths]]), NOW),
+    () => runGc(store, options, new Set([...manifest, missing]), NOW),
     Error,
     missing
-  );
-  const invalidRoots = [[], ["bad"], [...current.rootStorePaths, ...current.rootStorePaths]];
-  await Promise.all(
-    invalidRoots.map((roots: readonly string[]) =>
-      assertRejects(() => runGc(store, options, new Map([[currentKey, roots]]), NOW), Error)
-    )
   );
   const faults = [
     [retiredKey, "{", "invalid JSON"],
