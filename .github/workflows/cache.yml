@@ -9,7 +9,7 @@ on:
     branches:
       - main
   schedule:
-    - cron: "43 5 * * *"
+    - cron: "43 5,11,17,23 * * *"
   workflow_dispatch:
     inputs:
       checks:

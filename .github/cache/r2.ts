@@ -41,6 +41,7 @@ function parseReferences(value: string, label: string): string[] {
 }
 
 function parseNarinfo(text: string, label = "narinfo"): ParsedNarinfo {
+  let fileSize = 0;
   let url = "";
   let storePath = "";
   const references: string[] = [];
@@ -52,6 +53,8 @@ function parseNarinfo(text: string, label = "narinfo"): ParsedNarinfo {
       const value = line.slice(colon + 1).trim();
       if (field === "URL") {
         url = value;
+      } else if (field === "FileSize") {
+        fileSize = Number(value);
       } else if (field === "StorePath") {
         storePath = value;
       } else if (field === "References" && value.length > 0) {
@@ -65,7 +68,10 @@ function parseNarinfo(text: string, label = "narinfo"): ParsedNarinfo {
   if (storePath.length === 0) {
     throw new Error(`Missing StorePath field in ${label}`);
   }
-  return { references, storePath, url };
+  if (!Number.isSafeInteger(fileSize) || fileSize <= 0) {
+    throw new Error(`Missing or invalid FileSize field in ${label}`);
+  }
+  return { fileSize, references, storePath, url };
 }
 
 function parseRootHashes(value: unknown, label: string): string[] {
