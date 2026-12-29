@@ -1,5 +1,5 @@
 {
-  description = "Development tools, package overlays and Home Manager modules";
+  description = "以智能体为中心的开发工具打包 Flake";
 
   nixConfig = {
     extra-substituters = [ "https://cache-nix.kh05ifr4nd.cc" ];
