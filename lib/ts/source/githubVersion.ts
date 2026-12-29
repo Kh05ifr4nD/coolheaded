@@ -1,6 +1,7 @@
 import type { JsonClient, JsonClientError, JsonResponse } from "coolheaded/core/httpClient.ts";
 import { Effect } from "effect";
 import { VersionSourceError } from "coolheaded/source/version.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 import { semverVersionScheme } from "coolheaded/core/version.ts";
 
 type VersionScheme = typeof semverVersionScheme;
@@ -21,9 +22,6 @@ interface GitHubRelease {
 }
 type GitHubVersionSource = "releases" | "tags";
 type GitHubVersionError = JsonClientError | VersionSourceError;
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 function gitHubHeaders(): Readonly<Record<string, string>> {
   const token = Bun.env["GH_TOKEN"] ?? Bun.env["GITHUB_TOKEN"];
   return token === undefined || token.length === 0
@@ -292,7 +290,7 @@ function latestGitHubPathCommit(
         );
   });
 }
-export { gitHubRelease, latestGitHubPathCommit, latestGitHubVersion };
+export { gitHubHeaders, gitHubRelease, latestGitHubPathCommit, latestGitHubVersion };
 export type {
   GitHubPathCommit,
   GitHubRelease,

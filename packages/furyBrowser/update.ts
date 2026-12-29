@@ -7,7 +7,7 @@ const OWNER = "furyteamtop";
 const REPO = "fury-antidetect-browser";
 const PIN_FILE_PATH = scriptPath("pin.json", import.meta.url);
 
-runUpdateScript(import.meta.url, (args) =>
+void runUpdateScript(import.meta.url, (args) =>
   releaseHashUpdateProgram({
     args,
     httpClient: fetchHttpClient,

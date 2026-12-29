@@ -5,6 +5,8 @@
   pin,
 }:
 ''
+  test -s "$out/share/doc/lazycodex-ai/LICENSE.md"
+  grep -Fq "Modified by Coolheaded" "$out/share/doc/lazycodex-ai/NOTICE"
   export DO_NOT_TRACK=1
   export NPM_CONFIG_OFFLINE=true
   export NPM_CONFIG_REGISTRY=http://127.0.0.1:9
@@ -101,6 +103,12 @@
   pluginRoot="$installCheckCodexHome/plugins/cache/sisyphuslabs/omo/${pin.version}"
   assertFileExists "$pluginRoot/.codex-plugin/plugin.json"
   assertFileExists "$installCheckCodexHome/config.toml"
+  assertFileExists "$installCheckCodexHome/agents/default.toml"
+  assertFileExists "$installCheckCodexHome/agents/.lazycodex-default.sha256"
+  for privateFile in config.toml agents/default.toml agents/.lazycodex-default.sha256; do
+    test "$(stat -c '%a' "$installCheckCodexHome/$privateFile")" = 600 \
+      || failCheck "lazycodex-ai installed $privateFile with unexpected permissions"
+  done
 
   PLUGIN_ROOT="$pluginRoot" PACKAGE_ROOT="${packageRoot}" \
     "${nodeExecutable}" --input-type=module <<'NODE'
@@ -246,8 +254,8 @@
   rm "$installCheckCodexHome/agents/metis.toml"
   mkdir "$installCheckCodexHome/agents/metis.toml"
   touch "$installCheckCodexHome/agents/metis.toml/sentinel"
-  rm "$installCheckCodexHome/agents/librarian.toml"
-  ln -s "$installCheckCodexHome/agents/user-owned.toml" "$installCheckCodexHome/agents/librarian.toml"
+  rm "$installCheckCodexHome/agents/momus.toml"
+  ln -s "$installCheckCodexHome/agents/user-owned.toml" "$installCheckCodexHome/agents/momus.toml"
 
   uninstallOutput="$PWD/lazycodex-uninstall.log"
   npmOfflineCache="$PWD/npmOfflineCache"
@@ -270,6 +278,10 @@
     || failCheck "lazycodex-ai uninstall removed another Sisyphus Labs plugin cache"
   test -e "$installCheckCodexHome/.tmp/marketplaces/sisyphuslabs/plugins/other/sentinel" \
     || failCheck "lazycodex-ai uninstall removed another Sisyphus Labs marketplace plugin"
+  test ! -e "$installCheckCodexHome/agents/default.toml" \
+    || failCheck "lazycodex-ai uninstall left the generated default agent"
+  test ! -e "$installCheckCodexHome/agents/.lazycodex-default.sha256" \
+    || failCheck "lazycodex-ai uninstall left the default agent receipt"
   test ! -e "$installCheckCodexHome/agents/explorer.toml" \
     || failCheck "lazycodex-ai uninstall left a manifest-managed agent"
   test ! -e "$installCheckCodexHome/agents/legacy.toml" \
@@ -280,7 +292,7 @@
     || failCheck "lazycodex-ai uninstall removed a modified agent"
   test -f "$installCheckCodexHome/agents/metis.toml/sentinel" \
     || failCheck "lazycodex-ai uninstall modified a replacement directory"
-  test -L "$installCheckCodexHome/agents/librarian.toml" \
+  test -L "$installCheckCodexHome/agents/momus.toml" \
     || failCheck "lazycodex-ai uninstall removed a replacement symlink"
   grep -F './agents/plan.toml' "$installCheckCodexHome/config.toml" > /dev/null \
     || failCheck "lazycodex-ai uninstall unregistered a modified agent"

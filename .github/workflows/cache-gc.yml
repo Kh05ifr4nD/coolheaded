@@ -2,7 +2,7 @@ name: Cache GC
 permissions:
   contents: read
 concurrency:
-  group: cache-gc
+  group: cache-r2
   cancel-in-progress: false
 on:
   schedule:
@@ -24,6 +24,7 @@ on:
         default: "24"
 jobs:
   gcCache:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: cache-publish
     steps:
@@ -32,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Run GC unit tests
-        run: nix shell --inputs-from . nixpkgs#bun -c bun test ./.github/cache/gc.test.ts
+        run: nix develop -c coolheaded-test pure ./tests/pure/cache
       - name: Run Cloudflare R2 Nix cache GC
         env:
           GC_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dryRun }}

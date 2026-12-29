@@ -1,7 +1,9 @@
 import { SUPPORTED_SYSTEMS, SYSTEM_TARGETS } from "coolheaded/system/target.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 
 type SupportedSystem = (typeof SUPPORTED_SYSTEMS)[number];
 
+type PackageIndex = Readonly<Pick<ReadonlyMap<string, JsonRecord>, "has">>;
 type JsonRecord = Readonly<Record<string, unknown>>;
 
 interface NpmPlatform {
@@ -30,10 +32,6 @@ const SUPPORTED_NPM_PLATFORMS: readonly NpmPlatform[] = SYSTEM_TARGETS.map(
     return { cpu, os, system };
   }
 );
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function stringList(value: unknown): readonly string[] {
   return Array.isArray(value)
@@ -74,19 +72,13 @@ function ancestorPaths(path: string): readonly string[] {
   return ancestors;
 }
 
-function resolveDependency(
-  entries: Readonly<Pick<ReadonlyMap<string, JsonRecord>, "has">>,
-  path: string,
-  name: string
-): string | undefined {
+function resolveDependency(entries: PackageIndex, path: string, name: string): string | undefined {
   return ancestorPaths(path)
     .map((base: string): string => `${base}${base === "" ? "" : "/"}${NODE_MODULES_SEGMENT}${name}`)
     .find((candidate: string): boolean => entries.has(candidate));
 }
 
-function reachableEntries(
-  entries: readonly (readonly [string, JsonRecord])[]
-): ReadonlyMap<string, JsonRecord> {
+function reachableEntries(entries: readonly (readonly [string, JsonRecord])[]): PackageIndex {
   const available = new Map(entries);
   const reachable = new Set<string>();
   for (const [path, entry] of entries) {
@@ -111,7 +103,7 @@ function reachableEntries(
 }
 
 function supportedLockEntry(
-  entries: Readonly<Pick<ReadonlyMap<string, JsonRecord>, "has">>,
+  projections: readonly PackageIndex[],
   path: string,
   entry: JsonRecord
 ): JsonRecord {
@@ -120,9 +112,11 @@ function supportedLockEntry(
     const dependencies = entry[field];
     if (isRecord(dependencies)) {
       result[field] = Object.fromEntries(
-        Object.entries(dependencies).filter(
-          ([name]: readonly [string, unknown]): boolean =>
-            resolveDependency(entries, path, name) !== undefined
+        Object.entries(dependencies).filter(([name]: readonly [string, unknown]): boolean =>
+          projections.some(
+            (entries: PackageIndex) =>
+              entries.has(path) && resolveDependency(entries, path, name) !== undefined
+          )
         )
       );
     }
@@ -141,22 +135,21 @@ function supportedPackageLock(
   const platforms = SUPPORTED_NPM_PLATFORMS.filter((target: NpmPlatform): boolean =>
     systems.includes(target.system)
   );
-  const platformEntries = Object.entries(packageLock["packages"]).filter(
-    (pair: readonly [string, unknown]): pair is [string, JsonRecord] => {
-      const [, entry] = pair;
-      return (
-        isRecord(entry) &&
-        platforms.some((target: NpmPlatform): boolean => supportsPlatform(entry, target))
-      );
+  const entries = Object.entries(packageLock["packages"]).filter(
+    (pair: readonly [string, unknown]): pair is [string, JsonRecord] => isRecord(pair[1])
+  );
+  // Resolve each platform independently: an incompatible nested package may shadow a usable ancestor.
+  const projections = platforms.map((platform: NpmPlatform) =>
+    reachableEntries(
+      entries.filter((pair: readonly [string, JsonRecord]) => supportsPlatform(pair[1], platform))
+    )
+  );
+  const packages: Record<string, JsonRecord> = {};
+  for (const [path, entry] of entries) {
+    if (projections.some((projection) => projection.has(path))) {
+      packages[path] = supportedLockEntry(projections, path, entry);
     }
-  );
-  const kept = reachableEntries(platformEntries);
-  const packages = Object.fromEntries(
-    [...kept].map(([path, entry]: readonly [string, JsonRecord]): readonly [string, JsonRecord] => [
-      path,
-      supportedLockEntry(kept, path, entry)
-    ])
-  );
+  }
   return `${JSON.stringify({ ...packageLock, packages }, undefined, 2)}\n`;
 }
 

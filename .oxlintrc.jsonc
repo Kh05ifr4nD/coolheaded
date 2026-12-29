@@ -15,7 +15,7 @@
   "globals": {
     "Bun": "readonly"
   },
-  "ignorePatterns": ["tsReset.d.ts", ".github/cache/*.ts"],
+  "ignorePatterns": ["tsReset.d.ts"],
   "options": {
     "denyWarnings": true,
     "reportUnusedDisableDirectives": "error",

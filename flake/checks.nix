@@ -15,75 +15,52 @@ let
       licenses == [ ] || lib.any (license: !(license ? free) || !(license ? redistributable)) licenses
     ) packages
   );
-  packageCheckPath = name: ../packages + "/${name}/check.nix";
-  packageNames = builtins.attrNames (
-    lib.filterAttrs (
-      name: type: type == "directory" && builtins.pathExists (../packages + "/${name}/package.nix")
-    ) (builtins.readDir ../packages)
-  );
-  packageCheckOutputs = map (name: {
-    owner = name;
-    checks = import (packageCheckPath name) {
-      inherit lib packages pkgs;
-      package = packages.${name};
+  moduleArgs = {
+    inherit lib pkgs;
+    inherit (inputs) homeManager;
+  };
+  builtinChecks = {
+    bunDependencies = import ./bunDependencies.nix { inherit pkgs; };
+    evaluation = import ./evaluation.nix {
+      inherit
+        inputs
+        lib
+        packages
+        pkgs
+        ;
     };
-  }) (lib.filter (name: builtins.pathExists (packageCheckPath name)) packageNames);
-  checkNameState =
-    lib.foldl'
-      (
-        state:
-        { checks, ... }:
-        let
-          names = builtins.attrNames checks;
-        in
-        {
-          seen = state.seen ++ names;
-          duplicates = state.duplicates ++ lib.filter (name: lib.elem name state.seen) names;
+    dejaVuHomeModule = import ../tests/nix/dejaVu.nix { inherit lib pkgs; };
+    paseoHomeModule = import ../tests/nix/paseo.nix moduleArgs;
+    ohMyPiHomeModule = import ../tests/nix/ohMyPi.nix moduleArgs;
+    wheel = import ../tests/nix/wheel.nix { inherit lib pkgs; };
+  };
+  checksFor =
+    name:
+    let
+      path = ../packages + "/${name}/check.nix";
+    in
+    lib.optional (builtins.pathExists path) (
+      import path (
+        moduleArgs
+        // {
+          inherit packages;
+          package = packages.${name};
         }
       )
-      {
-        seen = [ ];
-        duplicates = [ ];
-      }
-      packageCheckOutputs;
-  checkNames = checkNameState.seen;
-  duplicateCheckNames = lib.unique checkNameState.duplicates;
-  packageVsCheckNames = lib.intersectLists (builtins.attrNames packages) checkNames;
-  builtinCheckConflicts = lib.intersectLists [
-    "bunDependencies"
-    "dejaVuHomeModule"
-    "evaluation"
-    "paseoHomeModule"
-  ] (builtins.attrNames packages ++ checkNames);
-  packageChecks = lib.foldl' (merged: { checks, ... }: merged // checks) { } packageCheckOutputs;
-  bunDependencies = import ./bunDependencies.nix { inherit pkgs; };
-  evaluation = import ./evaluation.nix {
-    inherit
-      inputs
-      lib
-      packages
-      pkgs
-      ;
-  };
-  dejaVuHomeModule = import ../tests/nix/dejaVu.nix { inherit lib pkgs; };
-  paseoHomeModule = import ../tests/nix/paseo.nix { inherit lib pkgs; };
+    );
+  mergeChecks =
+    validated: additional:
+    let
+      duplicates = builtins.attrNames (builtins.intersectAttrs validated additional);
+    in
+    if duplicates == [ ] then
+      validated // additional
+    else
+      throw "duplicate checks: ${lib.concatStringsSep ", " duplicates}";
 in
 if incompleteLicenseMetadataNames != [ ] then
   throw "packages need explicit free and redistributable license metadata: ${lib.concatStringsSep ", " incompleteLicenseMetadataNames}"
-else if duplicateCheckNames != [ ] then
-  throw "check-vs-check name conflicts: ${lib.concatStringsSep ", " duplicateCheckNames}"
-else if packageVsCheckNames != [ ] then
-  throw "package-vs-check name conflicts: ${lib.concatStringsSep ", " packageVsCheckNames}"
-else if builtinCheckConflicts != [ ] then
-  throw "built-in check name conflicts: ${lib.concatStringsSep ", " builtinCheckConflicts}"
 else
-  packages
-  // packageChecks
-  // {
-    inherit
-      bunDependencies
-      dejaVuHomeModule
-      evaluation
-      paseoHomeModule
-      ;
-  }
+  lib.foldl' mergeChecks packages (
+    [ builtinChecks ] ++ lib.concatMap checksFor (builtins.attrNames packages)
+  )

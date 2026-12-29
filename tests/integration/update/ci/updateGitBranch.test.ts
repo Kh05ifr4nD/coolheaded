@@ -1,7 +1,6 @@
+import { assertEquals, assertRejects } from "coolheadedTestSupport/assert.ts";
 import { git, initializedRepositories, realGit } from "./updateGitFixture.ts";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { FakeCommandRunner } from "coolheadedTestSupport/commandRunner.ts";
-import { assertEquals } from "coolheadedTestSupport/assert.ts";
 import path from "node:path";
 import { prepareBranch } from "coolheadedCi/update/branch.ts";
 import { test } from "bun:test";
@@ -20,25 +19,6 @@ async function pushBranch(
   await git(["push", "origin", `${branch}:${branch}`], seed);
 }
 
-function existingBranchCommands(
-  checkout: string,
-  branch: string,
-  conflict: boolean
-): ConstructorParameters<typeof FakeCommandRunner>[0] {
-  return [
-    realGit(["git", "fetch", "origin", "main"], checkout),
-    realGit(["git", "fetch", "origin", branch], checkout),
-    realGit(["git", "checkout", "-B", branch, `origin/${branch}`], checkout),
-    realGit(["git", "rebase", "origin/main"], checkout),
-    ...(conflict
-      ? [
-          realGit(["git", "rebase", "--abort"], checkout),
-          realGit(["git", "checkout", "-B", branch, "origin/main"], checkout)
-        ]
-      : [])
-  ];
-}
-
 test("existing update branch rebases onto main with clean combined tree", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "coolheaded-update-"));
   try {
@@ -51,9 +31,12 @@ test("existing update branch rebases onto main with clean combined tree", async 
     await git(["commit", "-m", "main"], seed);
     await git(["push", "origin", "main"], seed);
 
-    const runner = new FakeCommandRunner(existingBranchCommands(checkout, branch, false));
-    await prepareBranch(branch, runner);
-    runner.assertExhausted();
+    const expectedRemoteTip = await git(["rev-parse", branch], seed);
+    assertEquals(await prepareBranch(branch, realGit(checkout)), { expectedRemoteTip });
+    assertEquals(
+      await git(["rev-parse", "HEAD^"], checkout),
+      await git(["rev-parse", "main"], seed)
+    );
     assertEquals(await git(["status", "--porcelain"], checkout), "");
     assertEquals(await readFile(`${checkout}/branch.txt`, "utf8"), "branch\n");
     assertEquals(await readFile(`${checkout}/main.txt`, "utf8"), "main\n");
@@ -62,7 +45,7 @@ test("existing update branch rebases onto main with clean combined tree", async 
   }
 });
 
-test("conflicting update branch aborts rebase then falls back to main", async () => {
+test("conflicting update branch aborts rebase and reports failure without pushing fallback", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "coolheaded-update-"));
   try {
     const { checkout, seed } = await initializedRepositories(root);
@@ -74,15 +57,13 @@ test("conflicting update branch aborts rebase then falls back to main", async ()
     await git(["commit", "-m", "main"], seed);
     await git(["push", "origin", "main"], seed);
 
-    const runner = new FakeCommandRunner(existingBranchCommands(checkout, branch, true));
-    await prepareBranch(branch, runner);
-    runner.assertExhausted();
+    await assertRejects(() => prepareBranch(branch, realGit(checkout)), Error, "Rebase conflict");
     assertEquals(await git(["status", "--porcelain"], checkout), "");
     assertEquals(
       await git(["rev-parse", "HEAD"], checkout),
-      await git(["rev-parse", "origin/main"], checkout)
+      await git(["rev-parse", `origin/${branch}`], checkout)
     );
-    assertEquals(await readFile(`${checkout}/tracked.txt`, "utf8"), "main\n");
+    assertEquals(await readFile(`${checkout}/tracked.txt`, "utf8"), "branch\n");
   } finally {
     await rm(root, { recursive: true });
   }

@@ -1,7 +1,3 @@
-import {
-  ChecksumManifestError,
-  checksumManifestUpdateProgram
-} from "coolheaded/update/checksumManifest.ts";
 import type { HttpRequest, HttpResponse } from "coolheaded/core/httpClient.ts";
 import { assertEquals, assertInstanceOf } from "coolheadedTestSupport/assert.ts";
 import {
@@ -19,9 +15,7 @@ import { withTemporaryFile } from "coolheadedTestSupport/temporaryFile.ts";
 const VERSION = "1.0.0";
 const HTTP_OK = 200;
 const REQUEST_TIMEOUT_MS = 30_000;
-const EMPTY_HEX = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const EMPTY_SRI = "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
-const MANIFEST_URL = "https://example.test/SHA256SUMS";
 const INITIAL_PIN = '{"version":"0.0.0"}\n';
 const DECLARATIONS = [
   { "aarch64-darwin": "darwin.tar.gz" },
@@ -68,32 +62,6 @@ for (const declaration of DECLARATIONS) {
       http.assertExhausted();
     });
   });
-
-  test(`manifest update requests only declared platforms: ${systems.join(", ")}`, async () => {
-    const manifest = Object.values(declaration)
-      .map((asset) => `${EMPTY_HEX}  ${asset}`)
-      .join("\n");
-    const http = strictHttpClient([
-      plan(MANIFEST_URL, [...new globalThis.TextEncoder().encode(manifest)]),
-      ...Object.values(declaration).map((asset) => plan(`https://example.test/${asset}`, []))
-    ]);
-    await withTemporaryFile(INITIAL_PIN, async (pinFilePath) => {
-      await Effect.runPromise(
-        checksumManifestUpdateProgram({
-          args: [VERSION],
-          assetUrl: (_version, asset) => `https://example.test/${asset}`,
-          assets: declaration,
-          httpClient: http.client,
-          latestVersion: () => Effect.succeed(VERSION),
-          manifestUrl: () => MANIFEST_URL,
-          pinFilePath
-        })
-      );
-      const pin: unknown = JSON.parse(await readFile(pinFilePath, "utf8"));
-      assertEquals(pin, expectedPin);
-      http.assertExhausted();
-    });
-  });
 }
 
 test("release hash configuration rejects an empty platform declaration", async () => {
@@ -103,55 +71,4 @@ test("release hash configuration rejects an empty platform declaration", async (
   );
   assertInstanceOf(error, InvalidPackageHashConfigError);
   http.assertExhausted();
-});
-
-test("manifest update preserves pin for an empty platform declaration", async () => {
-  const http = strictHttpClient([plan(MANIFEST_URL, [])]);
-  await withTemporaryFile(INITIAL_PIN, async (pinFilePath) => {
-    const error = await Effect.runPromise(
-      Effect.flip(
-        checksumManifestUpdateProgram({
-          args: [VERSION],
-          assetUrl: (_version, asset) => `https://example.test/${asset}`,
-          assets: {},
-          httpClient: http.client,
-          latestVersion: () => Effect.succeed(VERSION),
-          manifestUrl: () => MANIFEST_URL,
-          pinFilePath
-        })
-      )
-    );
-    assertInstanceOf(error, InvalidPackageHashConfigError);
-    assertEquals(await readFile(pinFilePath, "utf8"), INITIAL_PIN);
-    http.assertExhausted();
-  });
-});
-
-test("sparse manifest update preserves pin when declared asset is missing", async () => {
-  const manifest = `${EMPTY_HEX}  unrelated.tar.gz`;
-  const http = strictHttpClient([
-    plan(MANIFEST_URL, [...new globalThis.TextEncoder().encode(manifest)])
-  ]);
-  await withTemporaryFile(INITIAL_PIN, async (pinFilePath) => {
-    const error = await Effect.runPromise(
-      Effect.flip(
-        checksumManifestUpdateProgram({
-          args: [VERSION],
-          assetUrl: (_version, asset) => `https://example.test/${asset}`,
-          assets: { "aarch64-darwin": "darwin.tar.gz" },
-          httpClient: http.client,
-          latestVersion: () => Effect.succeed(VERSION),
-          manifestUrl: () => MANIFEST_URL,
-          pinFilePath
-        })
-      )
-    );
-    assertInstanceOf(error, ChecksumManifestError);
-    assertEquals(
-      { asset: error.asset, kind: error.kind },
-      { asset: "darwin.tar.gz", kind: "missing" }
-    );
-    assertEquals(await readFile(pinFilePath, "utf8"), INITIAL_PIN);
-    http.assertExhausted();
-  });
 });

@@ -53,92 +53,6 @@ function replaceExactly(file, source, before, after) {
 }
 
 /**
- * @param {string} file
- * @param {string} initialSource
- * @returns {string}
- */
-function hardenAtomicConfigWriter(file, initialSource) {
-  let source = initialSource;
-  const start = source.indexOf("async function writeFileAtomic(targetPath, data) {");
-  const end = source.indexOf("async function renameWithRetry", start);
-  if (start === -1 || end === -1) {
-    throw new Error(`${file}: atomic Codex config writer is missing`);
-  }
-  const fragment = source.slice(start, end);
-  const lstatAlias = /const linkStats = await (?<lstat>[A-Za-z0-9_]+)\(targetPath\);/u.exec(
-    fragment
-  );
-  const pathAliases =
-    /linkValue : (?<resolve>[A-Za-z0-9_]+)\((?<dirname>[A-Za-z0-9_]+)\(targetPath\), linkValue\);/u.exec(
-      fragment
-    );
-  const writer = /await (?<writeFile>[A-Za-z0-9_]+)\(temporaryPath, data\);/u.exec(fragment);
-  const lstat = lstatAlias?.groups?.lstat;
-  const resolve = pathAliases?.groups?.resolve;
-  const dirname = pathAliases?.groups?.dirname;
-  const writeFile = writer?.groups?.writeFile;
-  if (
-    lstat === undefined ||
-    resolve === undefined ||
-    dirname === undefined ||
-    writeFile === undefined
-  ) {
-    throw new Error(`${file}: atomic Codex config writer shape changed`);
-  }
-  let hardened = replaceExactly(
-    file,
-    fragment,
-    `await ${writeFile}(temporaryPath, data);`,
-    `await ${writeFile}(temporaryPath, data, { flag: "wx", mode: 0o600 });`
-  );
-  hardened = replaceExactly(
-    file,
-    hardened,
-    "  const writeTarget = await resolveSymlinkTarget(targetPath);",
-    "  const writeTarget = await validateNoSymlinkPath(targetPath);"
-  );
-  const resolverStart = hardened.indexOf("async function resolveSymlinkTarget(targetPath) {");
-  if (resolverStart === -1) {
-    throw new Error(`${file}: symbolic-link resolver is missing`);
-  }
-  const hardenedResolver = `async function validateNoSymlinkPath(targetPath) {
-  const writeTarget = ${resolve}(targetPath);
-  for (const current of [${dirname}(writeTarget), writeTarget]) {
-    try {
-      const stats = await ${lstat}(current);
-      if (stats.isSymbolicLink())
-        throw new Error(\`Refusing to write Codex config through symbolic link: \${current}\`);
-    } catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT")
-        throw error;
-    }
-  }
-  return writeTarget;
-}
-`;
-  hardened = `${hardened.slice(0, resolverStart)}${hardenedResolver}`;
-  source = `${source.slice(0, start)}${hardened}${source.slice(end)}`;
-  const installerStart = source.indexOf("async function runCodexInstaller(options = {}) {");
-  if (installerStart !== -1) {
-    const installer = source.slice(installerStart);
-    const codexHomeLine =
-      / {2}const codexHome = [A-Za-z0-9_]+\(options\.codexHome \?\? [^\n]+? \?\? (?<join>[A-Za-z0-9_]+)\([^\n]+? "\.codex"\)\);\n/u.exec(
-        installer
-      );
-    const join = codexHomeLine?.groups?.join;
-    if (codexHomeLine?.index === undefined || join === undefined) {
-      throw new Error(`${file}: Codex installer home resolution changed`);
-    }
-    const guard = `${codexHomeLine[0]}  for (const managedEntry of ["config.toml", "plugins", ".tmp", "agents", "runtime", "bin"])
-    await validateNoSymlinkPath(${join}(codexHome, managedEntry));
-`;
-    const lineStart = installerStart + codexHomeLine.index;
-    source = `${source.slice(0, lineStart)}${guard}${source.slice(lineStart + codexHomeLine[0].length)}`;
-  }
-  return source;
-}
-
-/**
  * Patch a single top-level function in the published bundle. Scope each
  * change to its caller so unrelated imports and bundler aliases can move.
  * @param {string} file
@@ -175,6 +89,49 @@ function replacePattern(file, source, pattern, replacement) {
     throw new Error(`${file}: expected one match for ${pattern.source}, found ${matches.length}`);
   }
   return source.replaceAll(pattern, replacement);
+}
+
+/**
+ * @param {string} file
+ * @param {string} initialSource
+ * @returns {string}
+ */
+function hardenAtomicConfigWriter(file, initialSource) {
+  let source = patchFunction(file, initialSource, "writeFileAtomicSync", (body) =>
+    replaceExactly(
+      file,
+      body,
+      'temporaryPath, data, { mode, flag: "wx" }',
+      'temporaryPath, data, { mode: mode ?? CODEX_CONFIG_MODE, flag: "wx" }'
+    )
+  );
+  source = patchFunction(file, source, "writeCodexConfig", (body) =>
+    replaceExactly(
+      file,
+      body,
+      "backup.path, backup.content, { mode: CODEX_CONFIG_MODE }",
+      'backup.path, backup.content, { mode: CODEX_CONFIG_MODE, flag: "wx" }'
+    )
+  );
+  source = patchFunction(
+    file,
+    source,
+    "resolveSymlinkTarget",
+    () => "function resolveSymlinkTarget(targetPath) { return nixFiles.checkedPath(targetPath); }"
+  );
+  if (file.endsWith("/bootstrap/dist/cli.js")) {
+    return source;
+  }
+  return patchFunction(file, source, "runCodexInstaller", (body) =>
+    replacePattern(
+      file,
+      body,
+      /^ {2}const codexHome = .+;$/gmu,
+      `$&
+  for (const entry of ["config.toml", "plugins", ".tmp", "agents", "runtime", "bin"])
+    nixFiles.checkedPath(codexHome + "/" + entry);`
+    )
+  );
 }
 
 /**
@@ -235,17 +192,19 @@ function hardenCleanupConfig(file, initialSource) {
     if (timestamp === undefined) {
       throw new Error(`${file}: missing backup timestamp formatter`);
     }
-    return `function cleanupCodexConfig(codexHome, configPath, now, agents) {
+    return `function cleanupCodexConfig(codexHome, configPath, now, agents, options) {
   const names = new Set([...agents.keys()].map(file => nixFiles.agentName(file)));
   return nixFiles.cleanupConfig(codexHome, configPath,
-    original => cleanupCodexLightConfigText(original, names), () => ${timestamp}(now?.() ?? new Date()));
+    original => cleanupCodexLightConfigText(
+      options.ownsDefaultRole ? withoutDefaultAgentRole(original) : original, names),
+    () => ${timestamp}(now?.() ?? new Date()));
 }`;
   });
   return replaceExactly(
     file,
     source,
-    "await cleanupCodexConfig(configPath, input.now)",
-    "cleanupCodexConfig(codexHome, configPath, input.now, agentPaths)"
+    "await cleanupCodexConfig(configPath, input.now, {",
+    "cleanupCodexConfig(codexHome, configPath, input.now, agentPaths, {"
   );
 }
 
@@ -276,6 +235,13 @@ function scopeMarketplace(file, source) {
  */
 function hardenCleanup(file, initialSource) {
   let source = hardenCleanupConfig(file, initialSource);
+  source = replaceExactly(
+    file,
+    source,
+    "const defaultRoleOwner = atRoot ?",
+    `nixFiles.checkedPath(codexHome + "/agents/.lazycodex-default.sha256", codexHome);
+  const defaultRoleOwner = atRoot ?`
+  );
   for (const name of ["validateManagedCleanupTarget", "managedGlobalStatePaths"]) {
     source = patchFunction(file, source, name, (body) => scopeMarketplace(file, body));
   }
@@ -324,7 +290,7 @@ function hardenCleanup(file, initialSource) {
   return replaceExactly(
     file,
     source,
-    "await removeManifestListedAgentLinks(codexHome, agentPaths)",
+    "await removeManifestListedAgentLinks(codexHome, agentPaths.filter((path) => path !== defaultRole))",
     "nixFiles.removeOwnedAgents(codexHome, agentPaths)"
   );
 }

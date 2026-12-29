@@ -1,56 +1,27 @@
-#!/usr/bin/env bun
-import { isRecord, run, writeOutput } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import type { VersionSchemeName } from "coolheaded/core/version.ts";
-import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
+import { isRecord } from "coolheaded/core/record.ts";
+import { run } from "coolheadedCi/process.ts";
 
 interface MatrixItem {
+  readonly changelog?: string;
   readonly currentVersion: string;
   readonly name: string;
   readonly versionScheme: VersionSchemeName;
 }
 
 const NIX_EXPR = `
+systems:
 let
-  config = builtins.fromJSON (builtins.getEnv "DISCOVERY_CONFIG");
-  flake = builtins.getFlake (toString ./.);
-  systems = builtins.attrNames flake.packages;
-  packages = builtins.foldl' (combined: system: combined // flake.packages.\${system}) { } systems;
-  isUpdatable = package:
-    package ? version && ((package.passthru or { }) ? updateScript);
-  getVersionScheme = package:
-    (package.passthru or { }).updateVersionScheme or "semver";
-  getVersion = name:
-    let
-      package = builtins.getAttr name packages;
-    in
-    if builtins.hasAttr name packages && isUpdatable package
-    then {
-      inherit name;
-      value = {
-        version = package.version;
-        versionScheme = getVersionScheme package;
-      };
-    }
-    else null;
-in
-  if config.filter == null then
-    builtins.mapAttrs (
-      _name: package:
-      if isUpdatable package then {
-        version = package.version;
-        versionScheme = getVersionScheme package;
-      } else null
-    ) packages
-  else
-    builtins.listToAttrs
-      (builtins.filter (item: item != null) (map getVersion config.filter))
+  packages = builtins.foldl' (all: platform: all // platform) {} (builtins.attrValues systems);
+in builtins.mapAttrs (_: pkg:
+  if pkg ? version && pkg ? passthru.updateScript then {
+    inherit (pkg) version;
+    versionScheme = pkg.passthru.updateVersionScheme or "semver";
+    changelog = pkg.meta.changelog or "";
+  } else null
+) packages
 `;
-
-function filteredNames(): readonly string[] | null {
-  const packages = Bun.env["PACKAGES"]?.trim();
-  return packages === undefined || packages.length === 0 ? null : packages.split(/\s+/u);
-}
 
 function isVersionSchemeName(value: unknown): value is VersionSchemeName {
   return value === "calendar" || value === "semver";
@@ -74,7 +45,15 @@ function packageUpdates(value: unknown): readonly MatrixItem[] {
       if (!isVersionSchemeName(versionScheme)) {
         throw new Error(`Invalid version scheme for package ${name}`);
       }
-      return [{ currentVersion, name, versionScheme }];
+      const { changelog } = item;
+      return [
+        {
+          ...(typeof changelog === "string" ? { changelog } : {}),
+          currentVersion,
+          name,
+          versionScheme
+        }
+      ];
     })
     .toSorted((left: Readonly<MatrixItem>, right: Readonly<MatrixItem>): number =>
       left.name.localeCompare(right.name)
@@ -85,24 +64,9 @@ async function discoverPackage(
   runner: CommandRunner,
   filter: readonly string[] | null
 ): Promise<readonly MatrixItem[]> {
-  const config = JSON.stringify({
-    filter
-  });
-  const result = await run(runner, ["nix", "eval", "--json", "--impure", "--expr", NIX_EXPR], {
-    capture: true,
-    env: { DISCOVERY_CONFIG: config }
-  });
-  return packageUpdates(JSON.parse(result.stdout));
-}
-
-async function main(): Promise<void> {
-  const include = await discoverPackage(bunCommandRunner, filteredNames());
-  await writeOutput("matrix", JSON.stringify({ include }));
-  await writeOutput("hasUpdates", String(include.length > 0));
-}
-
-if (import.meta.main) {
-  void main();
+  const result = await run(runner, ["nix", "eval", "--json", ".#packages", "--apply", NIX_EXPR]);
+  const updates = packageUpdates(JSON.parse(result.stdout));
+  return filter === null ? updates : updates.filter((item) => filter.includes(item.name));
 }
 
 export { NIX_EXPR, discoverPackage, packageUpdates };

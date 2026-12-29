@@ -1,13 +1,12 @@
-import { describe, it } from "bun:test";
+import { assertProperty, defineReplayTarget } from "coolheadedTestSupport/fastCheck.ts";
+import { describe, it, test } from "bun:test";
 import { assertEquals } from "coolheadedTestSupport/assert.ts";
+import fc from "fast-check";
+import { isRecord } from "coolheaded/core/record.ts";
 import { supportedPackageLock } from "coolheaded/npm/lockPlatform.ts";
 
 function lockWith(packages: Readonly<Record<string, unknown>>): string {
   return JSON.stringify({ lockfileVersion: 3, name: "demo", packages });
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function packageEntry(lock: string, path: string): Readonly<Record<string, unknown>> | undefined {
@@ -109,4 +108,40 @@ describe("npm lock platform pruning", (): void => {
     const lock = JSON.stringify({ lockfileVersion: 3 });
     assertEquals(supportedPackageLock(lock), lock);
   });
+});
+
+const projection =
+  "multi-platform pruning is the union of single-system reachability and is idempotent";
+test(projection, (): void => {
+  const platforms = fc.subarray(["darwin", "linux", "win32"], { minLength: 1 });
+  assertProperty(
+    defineReplayTarget("tests/pure/npm/lockPlatform.test.ts", projection),
+    fc.property(
+      platforms,
+      platforms,
+      platforms,
+      (parent: readonly string[], nested: readonly string[], fallback: readonly string[]): void => {
+        const lock = lockWith({
+          "": { dependencies: { parent: "1" } },
+          "node_modules/child": { os: fallback },
+          "node_modules/parent": { dependencies: { child: "1" }, os: parent },
+          "node_modules/parent/node_modules/child": { os: nested }
+        });
+        const expected = new Set([""]);
+        for (const os of ["darwin", "linux"]) {
+          if (parent.includes(os)) {
+            expected.add("node_modules/parent");
+            if (nested.includes(os)) {
+              expected.add("node_modules/parent/node_modules/child");
+            } else if (fallback.includes(os)) {
+              expected.add("node_modules/child");
+            }
+          }
+        }
+        const combined = supportedPackageLock(lock);
+        assertEquals(packagePaths(combined).toSorted(), [...expected].toSorted());
+        assertEquals(supportedPackageLock(combined), combined);
+      }
+    )
+  );
 });

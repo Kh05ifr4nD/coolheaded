@@ -9,7 +9,6 @@ const MIN_FAST_CHECK_SEED = -2_147_483_648;
 const FAST_CHECK_ENVIRONMENT_VARIABLES = [
   "FAST_CHECK_SEED",
   "FAST_CHECK_PATH",
-  "FAST_CHECK_REPLAY_ARGUMENT",
   "FAST_CHECK_RUNS"
 ] as const;
 const CANONICAL_ENVIRONMENT_VARIABLE = /^[A-Z_][A-Z0-9_]*$/u;
@@ -23,7 +22,6 @@ interface FastCheckConfig {
 interface ReplayTarget {
   readonly file: string;
   readonly filter: string;
-  readonly replayArgument?: () => string;
   readonly unsetEnvironmentVariables?: readonly string[];
 }
 
@@ -134,7 +132,6 @@ function validateUnsetEnvironmentVariables(unsetEnvironmentVariables: readonly s
 function defineReplayTarget(
   file: string,
   filter: string,
-  replayArgument?: () => string,
   unsetEnvironmentVariables: readonly string[] = []
 ): ReplayTarget {
   if (file.length === 0 || filter.length === 0 || file.includes("\0") || filter.includes("\0")) {
@@ -155,8 +152,7 @@ function defineReplayTarget(
           unsetEnvironmentVariables: Object.freeze([...unsetEnvironmentVariables])
         }),
     file,
-    filter,
-    ...(replayArgument === undefined ? {} : { replayArgument })
+    filter
   });
 }
 
@@ -167,14 +163,10 @@ function assertResult(target: ReplayTarget, result: Readonly<FastCheckResult>, r
     }
     const unsetEnvironmentVariables = target.unsetEnvironmentVariables ?? [];
     validateUnsetEnvironmentVariables(unsetEnvironmentVariables);
-    const replayArguments = target.replayArgument === undefined ? [] : [target.replayArgument()];
     const replayCommand = [
       `FAST_CHECK_SEED=${shellQuote(String(result.seed))}`,
       `FAST_CHECK_PATH=${shellQuote(result.counterexamplePath)}`,
       `FAST_CHECK_RUNS=${shellQuote(String(runs))}`,
-      ...replayArguments.map(
-        (argument: string): string => `FAST_CHECK_REPLAY_ARGUMENT=${shellQuote(argument)}`
-      ),
       ...(unsetEnvironmentVariables.length === 0
         ? []
         : [
@@ -193,10 +185,19 @@ function assertResult(target: ReplayTarget, result: Readonly<FastCheckResult>, r
         seed: result.seed
       },
       runs,
-      replayCommand,
-      replayArguments
+      replayCommand
     );
   }
+}
+
+function checkParameters(
+  config: FastCheckConfig
+): Pick<fc.Parameters<unknown>, "seed" | "numRuns" | "path"> {
+  return {
+    ...(config.path === undefined ? {} : { path: config.path }),
+    numRuns: config.runs,
+    seed: config.seed
+  };
 }
 
 function assertProperty<Parameters extends [unknown, ...unknown[]]>(
@@ -205,11 +206,7 @@ function assertProperty<Parameters extends [unknown, ...unknown[]]>(
   environment?: FastCheckEnvironment
 ): void {
   const config = fastCheckConfig(environment);
-  const result = fc.check(property, {
-    ...(config.path === undefined ? {} : { path: config.path }),
-    numRuns: config.runs,
-    seed: config.seed
-  });
+  const result = fc.check(property, checkParameters(config));
   assertResult(target, result, config.runs);
 }
 
@@ -219,11 +216,7 @@ async function assertAsyncProperty<Parameters extends [unknown, ...unknown[]]>(
   environment?: FastCheckEnvironment
 ): Promise<void> {
   const config = fastCheckConfig(environment);
-  const result = await fc.check(property, {
-    ...(config.path === undefined ? {} : { path: config.path }),
-    numRuns: config.runs,
-    seed: config.seed
-  });
+  const result = await fc.check(property, checkParameters(config));
   assertResult(target, result, config.runs);
 }
 

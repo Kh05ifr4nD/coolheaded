@@ -1,11 +1,13 @@
 {
+  fontconfig,
   lib,
+  packageLib,
   stdenvNoCC,
   fetchurl,
   unzip,
 }:
 let
-  pin = builtins.fromJSON (builtins.readFile ./pin.json);
+  pin = packageLib.readPin ./pin.json;
 in
 stdenvNoCC.mkDerivation {
   pname = "harmonyOs-sans";
@@ -25,13 +27,24 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     find . -name '*.ttf' -exec install -Dm644 -t "$out/share/fonts/truetype" {} +
+    install -Dm644 HarmonyOS_Sans/LICENSE.txt "$out/share/licenses/harmonyOs-sans/LICENSE.txt"
     runHook postInstall
+  '';
+
+  doInstallCheck = true;
+  nativeInstallCheckInputs = [ fontconfig ];
+  installCheckPhase = ''
+    runHook preInstallCheck
+    fonts="$out/share/fonts/truetype"
+    test "$(fc-query -f '%{family}' "$fonts/HarmonyOS_Sans_Regular.ttf")" = 'HarmonyOS Sans'
+    test "$(fc-query -f '%{family}' "$fonts/HarmonyOS_Sans_SC_Regular.ttf")" = 'HarmonyOS Sans SC'
+    runHook postInstallCheck
   '';
 
   meta = {
     description = "Huawei HarmonyOS Sans font";
     homepage = "https://github.com/huawei-fonts/HarmonyOS-Sans";
-    license = lib.licenses.unfreeRedistributable;
+    license = lib.licenses.unfree;
     platforms = lib.platforms.all;
   };
 }

@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { isRecord } from "coolheaded/core/record.ts";
 import nodePath from "node:path";
 import { tmpdir } from "node:os";
 
@@ -13,8 +14,7 @@ type FixtureFile = Readonly<{
 type RepositoryFixture = Readonly<{
   readonly files?: readonly FixtureFile[];
   readonly gitignore?: string;
-  readonly pathFields?: string;
-  readonly requiredFields?: string;
+  readonly fields?: string;
 }>;
 
 type LayoutCheckerOutput = Readonly<{
@@ -23,10 +23,6 @@ type LayoutCheckerOutput = Readonly<{
 }>;
 
 type LayoutProbeResult = Readonly<Record<string, unknown>>;
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function requiredToolPath(environmentVariable: string): string {
   const value = Bun.env[environmentVariable];
@@ -116,8 +112,7 @@ async function writeRepositoryFixture(
   repositoryRoot: string,
   fixture: RepositoryFixture = {}
 ): Promise<void> {
-  const pathFields = fixture.pathFields ?? "";
-  const requiredFields = fixture.requiredFields ?? "";
+  const fields = fixture.fields ?? "";
   await runGit(repositoryRoot, ["init"]);
   await writeFile(nodePath.join(repositoryRoot, ".gitignore"), fixture.gitignore ?? "");
   await writeFile(
@@ -126,16 +121,10 @@ async function writeRepositoryFixture(
 
 #RegularFile: true
 
-#LayoutPath: {
-	".gitignore"?:   #RegularFile
-	"layout.cue"?: #RegularFile
-${pathFields}
-}
-
 #Layout: {
 	".gitignore"!:   #RegularFile
 	"layout.cue"!: #RegularFile
-${requiredFields}
+${fields}
 }
 `
   );

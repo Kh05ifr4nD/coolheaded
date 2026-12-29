@@ -6,23 +6,19 @@
 }:
 let
   system = pkgs.stdenv.hostPlatform.system;
+  targets = builtins.fromJSON (builtins.readFile ../lib/ts/system/targets.json);
+  systems = builtins.attrNames targets;
+  base = pkgs.callPackage ../lib/nix/base.nix { };
+  project = packages.minerU.uvLockSpec packages.minerU.version;
   consumer = (import ../flake.nix).outputs (
     inputs
     // {
       flakeParts = throw "consumer evaluated flake-parts";
+      homeManager = throw "consumer evaluated Home Manager";
       gitHooksNix = throw "consumer evaluated Git hooks";
       treefmtNix = throw "consumer evaluated treefmt";
     }
   );
-  isolatedPackages = import ./packageSet.nix {
-    lib = lib // {
-      makeScope =
-        newScope: fn:
-        (lib.makeScope newScope fn) // { zvecGrep = throw "consumer evaluated an unrelated package"; };
-    };
-    inherit pkgs;
-    inherit (inputs) pyprojectBuildSystems pyprojectNix uv2nix;
-  };
   checksWithLicense =
     license:
     import ./checks.nix {
@@ -39,6 +35,19 @@ let
     license: (builtins.tryEval (builtins.attrNames (checksWithLicense license))).success;
 in
 assert lib.assertMsg (
+  builtins.attrNames consumer.packages == systems
+  && builtins.attrNames inputs.self.checks == systems
+  && base.supportedSystems == systems
+  && lib.all (
+    name:
+    base.rustTargetTriples.${name} == targets.${name}.rustTargetTriple
+    && base.npmReleaseTargets.${name} == targets.${name}.npmReleaseTarget
+  ) systems
+  &&
+    project.tool.uv.environments
+    == map (target: target.pythonEnvironmentMarker) (builtins.attrValues targets)
+) "Nix package, check, release and uv targets must agree";
+assert lib.assertMsg (
   consumer.packages.${system}.hackMd.drvPath == packages.hackMd.drvPath
 ) "package consumption must be independent of development inputs";
 assert lib.assertMsg (
@@ -47,9 +56,29 @@ assert lib.assertMsg (
 assert lib.assertMsg (
   builtins.attrNames consumer.homeModules == builtins.attrNames inputs.self.homeModules
 ) "Home Manager module discovery must be independent of development inputs";
-assert lib.assertMsg (
-  isolatedPackages.hackMd.drvPath == packages.hackMd.drvPath
-) "package consumption must be independent of unrelated packages";
+assert lib.assertMsg (lib.all
+  (
+    name:
+    let
+      package = packages.${name};
+      meta = package.meta;
+      updater = ../packages + "/${name}/update.ts";
+    in
+    package.version != ""
+    && package.pname != ""
+    && (package.doInstallCheck or false)
+    && meta.description != ""
+    && meta.homepage != ""
+    && lib.meta.availableOn pkgs.stdenv.hostPlatform package
+    && (
+      if builtins.pathExists updater then
+        package.updateScript == updater
+      else
+        !(package ? updateScript) && package.version == packages.minerU.version
+    )
+  )
+  (builtins.attrNames packages)
+) "each package must provide an install check, metadata and the matching update script";
 assert lib.assertMsg (acceptsLicense [
   lib.licenses.mit
   lib.licenses.unfree

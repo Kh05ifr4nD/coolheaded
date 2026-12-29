@@ -11,6 +11,7 @@ let
   cfg = config.programs.lazyCodexAi;
   statePackage = "state/lazycodex-ai-package";
   stateInstallFingerprint = "state/lazycodex-ai-install-fingerprint";
+  stateCodexHome = "state/lazycodex-ai-codex-home";
   codexHome = config.home.sessionVariables.CODEX_HOME or "${config.home.homeDirectory}/.codex";
   pluginManifest =
     if cfg.package ? version then
@@ -24,7 +25,9 @@ let
   ]
   ++ lib.optional (cfg.codexAutonomous == true) "--codex-autonomous"
   ++ lib.optional (cfg.codexAutonomous == false) "--no-codex-autonomous";
-  installFingerprint = builtins.hashString "sha256" (builtins.toJSON installArguments);
+  installFingerprint = builtins.hashString "sha256" (
+    builtins.toJSON { inherit codexHome installArguments; }
+  );
   withIsolatedProject = command: ''
     (
       lazyCodexAiProject="$(mktemp -d "''${TMPDIR:-/tmp}/lazycodex-ai-project.XXXXXX")"
@@ -112,9 +115,12 @@ in
             lib.optionalString cfg.cleanupOnDisable (withIsolatedProject ''
               previousGeneration="''${oldGenPath:-}"
               previousPackage="$previousGeneration/${statePackage}"
-              if [[ -n "$previousGeneration" && -x "$previousPackage/bin/lazycodex-ai" ]]; then
+              previousCodexHomeFile="$previousGeneration/${stateCodexHome}"
+              if [[ -n "$previousGeneration" && -x "$previousPackage/bin/lazycodex-ai" && -r "$previousCodexHomeFile" ]]; then
+                IFS= read -r previousCodexHome < "$previousCodexHomeFile"
+                [[ "$previousCodexHome" = /* ]]
                 run env \
-                  CODEX_HOME=${lib.escapeShellArg codexHome} \
+                  CODEX_HOME="$previousCodexHome" \
                   OMO_CODEX_PROJECT="$lazyCodexAiProject" \
                   "$previousPackage/bin/lazycodex-ai" uninstall --json
               fi
@@ -124,6 +130,14 @@ in
 
     (lib.mkIf cfg.enable {
       assertions = [
+        {
+          assertion = !(config.home.activation ? codexImmutableSettings);
+          message = "LazyCodex requires programs.codex.mutableSettings when Home Manager writes Codex settings.";
+        }
+        {
+          assertion = lib.hasPrefix "/" codexHome && !lib.hasInfix "\n" codexHome;
+          message = "LazyCodex requires an absolute, single-line CODEX_HOME.";
+        }
         {
           assertion = config.programs.codex.enable;
           message = "`programs.lazyCodexAi.enable` requires `programs.codex.enable`";
@@ -144,6 +158,7 @@ in
           mkdir -p "$out/state"
           ln -s ${cfg.package} "$out/${statePackage}"
           printf '%s\n' ${lib.escapeShellArg installFingerprint} > "$out/${stateInstallFingerprint}"
+          printf '%s\n' ${lib.escapeShellArg codexHome} > "$out/${stateCodexHome}"
         '';
       };
     })

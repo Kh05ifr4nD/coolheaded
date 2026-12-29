@@ -1,5 +1,4 @@
-import { assertEquals, assertInstanceOf, assertRejects } from "coolheadedTestSupport/assert.ts";
-import { CommandExitError } from "coolheadedCi/process.ts";
+import { assertEquals, assertRejects } from "coolheadedTestSupport/assert.ts";
 import { FakeCommandRunner } from "coolheadedTestSupport/commandRunner.ts";
 import { createOrUpdatePullRequest } from "coolheadedCi/update/pullRequest.ts";
 import { test } from "bun:test";
@@ -10,54 +9,11 @@ const config = {
   body: "body",
   branch: "update/package/example",
   dryRun: false,
+  expectedRemoteTip: null,
   labels: ["package"],
+  preserveExisting: false,
   title: "example: update"
 };
-
-test("update control stops after commit failure", async (): Promise<void> => {
-  const runner = new FakeCommandRunner([
-    { request: { command: ["git", "add", "--update"] }, result: success },
-    {
-      request: { command: ["git", "diff", "--cached", "--quiet"] },
-      result: { code: 1, stderr: "", stdout: "" }
-    },
-    {
-      request: {
-        command: ["git", "commit", "--signoff", "-m", config.title, "-m", config.body]
-      },
-      result: { code: 1, stderr: "commit failed", stdout: "" }
-    }
-  ]);
-  const error = await assertRejects(() => createOrUpdatePullRequest(config, runner));
-  assertInstanceOf(error, CommandExitError);
-  runner.assertExhausted();
-});
-
-test("update control stops after push failure", async (): Promise<void> => {
-  const runner = new FakeCommandRunner([
-    { request: { command: ["git", "add", "--update"] }, result: success },
-    {
-      request: { command: ["git", "diff", "--cached", "--quiet"] },
-      result: { code: 1, stderr: "", stdout: "" }
-    },
-    {
-      request: {
-        command: ["git", "commit", "--signoff", "-m", config.title, "-m", config.body]
-      },
-      result: success
-    },
-    {
-      request: {
-        command: ["git", "push", "--force-with-lease", "origin", `HEAD:${config.branch}`]
-      },
-      result: { code: 1, stderr: "push failed", stdout: "" }
-    }
-  ]);
-  const error = await assertRejects(() => createOrUpdatePullRequest(config, runner));
-  assertInstanceOf(error, CommandExitError);
-  runner.assertExhausted();
-});
-
 test("auto-merge rejects missing repository before commands", async (): Promise<void> => {
   await Promise.all(
     [undefined, ""].map(async (repository: string | undefined): Promise<void> => {
@@ -71,11 +27,21 @@ test("auto-merge rejects missing repository before commands", async (): Promise<
   );
 });
 
-test("disabled auto-merge accepts missing repository", async (): Promise<void> => {
+test("an empty index requires no publication even for an existing branch", async (): Promise<void> => {
   const runner = new FakeCommandRunner([
-    { request: { command: ["git", "add", "--update"] }, result: success },
-    { request: { command: ["git", "diff", "--cached", "--quiet"] }, result: success }
+    { request: { command: ["git", "diff", "--quiet", "--cached"] }, result: success }
   ]);
-  await createOrUpdatePullRequest(config, runner);
+  await createOrUpdatePullRequest({ ...config, expectedRemoteTip: "existing" }, runner);
+  runner.assertExhausted();
+});
+
+test("a failed diff never starts publication", async (): Promise<void> => {
+  const runner = new FakeCommandRunner([
+    {
+      request: { command: ["git", "diff", "--quiet", "--cached"] },
+      result: { code: 128, stderr: "index unreadable", stdout: "" }
+    }
+  ]);
+  await assertRejects(() => createOrUpdatePullRequest(config, runner), Error, "index unreadable");
   runner.assertExhausted();
 });

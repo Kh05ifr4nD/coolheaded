@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
-import { isRecord, run, writeStdout } from "coolheadedCi/process.ts";
+import { gitHasChanges, run, writeStdout } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
+import { fetchRemoteTip } from "coolheadedCi/update/branch.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 
 const BASE_BRANCH = "main";
 
@@ -10,7 +12,9 @@ interface PullRequestConfig {
   readonly body: string;
   readonly branch: string;
   readonly dryRun: boolean;
+  readonly expectedRemoteTip: string | null;
   readonly labels: readonly string[];
+  readonly preserveExisting: boolean;
   readonly title: string;
 }
 
@@ -31,8 +35,14 @@ function parseConfig(args: readonly string[]): PullRequestConfig {
   const branch = valueAfter(args, "--branch");
   const title = valueAfter(args, "--title");
   const body = valueAfter(args, "--body") ?? "";
-  if (branch === undefined || title === undefined) {
-    throw new Error("Usage: pullRequest.ts --branch <branch> --title <title> [--body <body>]");
+  const expectedRemoteTip = valueAfter(args, "--expected-remote-tip");
+  if (branch === undefined || title === undefined || expectedRemoteTip === undefined) {
+    throw new Error(
+      "Usage: pullRequest.ts --branch <branch> --title <title> --expected-remote-tip <sha-or-empty> [--body <body>]"
+    );
+  }
+  if (expectedRemoteTip.length > 0 && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(expectedRemoteTip)) {
+    throw new Error("Expected a remote commit id or an empty value");
   }
 
   return {
@@ -40,22 +50,45 @@ function parseConfig(args: readonly string[]): PullRequestConfig {
     body,
     branch,
     dryRun: args.includes("--dry-run"),
+    expectedRemoteTip: expectedRemoteTip.length === 0 ? null : expectedRemoteTip,
     labels: labelsFrom(valueAfter(args, "--labels")),
+    preserveExisting: args.includes("--preserve-existing"),
     title
   };
 }
 
-async function existingPrNumber(
+async function existingPullRequest(
   branch: string,
   runner: CommandRunner
-): Promise<string | undefined> {
-  const result = await run(
-    runner,
-    ["gh", "pr", "list", "--head", branch, "--json", "number", "--jq", ".[0].number // empty"],
-    { capture: true }
-  );
-
-  return result.stdout.length === 0 ? undefined : result.stdout;
+): Promise<Readonly<{ number: string; autoMerge: boolean }> | undefined> {
+  const result = await run(runner, [
+    "gh",
+    "pr",
+    "list",
+    "--base",
+    BASE_BRANCH,
+    "--head",
+    branch,
+    "--json",
+    "number,isCrossRepository,autoMergeRequest"
+  ]);
+  const requests: unknown = JSON.parse(result.stdout);
+  if (!Array.isArray(requests)) {
+    throw new TypeError("Expected a list of open pull requests");
+  }
+  for (const request of requests) {
+    if (
+      isRecord(request) &&
+      request["isCrossRepository"] === false &&
+      typeof request["number"] === "number"
+    ) {
+      return {
+        autoMerge: isRecord(request["autoMergeRequest"]),
+        number: String(request["number"])
+      };
+    }
+  }
+  return undefined;
 }
 
 function labelArgs(labels: readonly string[]): readonly string[] {
@@ -85,6 +118,32 @@ function labelColor(label: string): string {
   }
 }
 
+function pullRequestCommand(
+  prNumber: string | undefined,
+  config: Readonly<PullRequestConfig>
+): readonly string[] | null {
+  if (prNumber === undefined) {
+    return [
+      "gh",
+      "pr",
+      "create",
+      "--base",
+      BASE_BRANCH,
+      "--head",
+      config.branch,
+      "--title",
+      config.title,
+      "--body",
+      config.body,
+      ...labelArgs(config.labels)
+    ];
+  }
+  if (config.preserveExisting) {
+    return null;
+  }
+  return ["gh", "pr", "edit", prNumber, "--title", config.title, "--body", config.body];
+}
+
 function repositoryName(): string {
   const repository = Bun.env["GITHUB_REPOSITORY"];
   if (repository === undefined || repository.length === 0) {
@@ -107,50 +166,20 @@ function classicProtectionHasRequiredChecks(value: unknown): boolean {
   return arrayHasRequiredStatusChecks(contexts) || arrayHasRequiredStatusChecks(checks);
 }
 
-function rulesetAppliesToBranch(value: Readonly<Record<string, unknown>>, branch: string): boolean {
-  const { conditions } = value;
-  if (!isRecord(conditions)) {
-    return true;
-  }
-
-  const { ref_name: refName } = conditions;
-  if (!isRecord(refName)) {
-    return true;
-  }
-
-  const { include } = refName;
+function branchRulesHaveRequiredChecks(rules: unknown): boolean {
   return (
-    !Array.isArray(include) ||
-    include.some(
-      (pattern: unknown): boolean =>
-        pattern === "~DEFAULT_BRANCH" || pattern === branch || pattern === `refs/heads/${branch}`
-    )
+    Array.isArray(rules) &&
+    rules.some((rule: unknown): boolean => {
+      if (!isRecord(rule) || rule["type"] !== "required_status_checks") {
+        return false;
+      }
+
+      const { parameters } = rule;
+      return (
+        isRecord(parameters) && arrayHasRequiredStatusChecks(parameters["required_status_checks"])
+      );
+    })
   );
-}
-
-function rulesetHasRequiredChecks(value: unknown, branch: string): boolean {
-  if (!isRecord(value) || value["target"] !== "branch" || value["enforcement"] !== "active") {
-    return false;
-  }
-  if (!rulesetAppliesToBranch(value, branch)) {
-    return false;
-  }
-
-  const { rules } = value;
-  if (!Array.isArray(rules)) {
-    return false;
-  }
-
-  return rules.some((rule: unknown): boolean => {
-    if (!isRecord(rule) || rule["type"] !== "required_status_checks") {
-      return false;
-    }
-
-    const { parameters } = rule;
-    return (
-      isRecord(parameters) && arrayHasRequiredStatusChecks(parameters["required_status_checks"])
-    );
-  });
 }
 
 async function classicProtectionReady(
@@ -166,45 +195,20 @@ async function classicProtectionReady(
   return result.code === 0 && classicProtectionHasRequiredChecks(JSON.parse(result.stdout));
 }
 
-async function activeRulesetIds(
-  repository: string,
-  runner: CommandRunner
-): Promise<readonly number[]> {
-  const result = await run(runner, ["gh", "api", `repos/${repository}/rulesets`], {
-    capture: true
-  });
-  const value = JSON.parse(result.stdout);
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return value.flatMap((ruleset: unknown): readonly number[] => {
-    if (!isRecord(ruleset)) {
-      return [];
-    }
-
-    const { enforcement, id, target } = ruleset;
-    return target === "branch" && enforcement === "active" && typeof id === "number" ? [id] : [];
-  });
-}
-
 async function rulesetProtectionReady(
   repository: string,
   branch: string,
   runner: CommandRunner
 ): Promise<boolean> {
-  const ids = await activeRulesetIds(repository, runner);
-  const results = await Promise.all(
-    ids.map(async (id: number): Promise<boolean> => {
-      const result = await run(runner, ["gh", "api", `repos/${repository}/rulesets/${id}`], {
-        capture: true,
-        check: false
-      });
-      return result.code === 0 && rulesetHasRequiredChecks(JSON.parse(result.stdout), branch);
-    })
-  );
-
-  return results.some(Boolean);
+  const result = await run(runner, [
+    "gh",
+    "api",
+    "--paginate",
+    "--slurp",
+    `repos/${repository}/rules/branches/${branch}`
+  ]);
+  const pages: unknown = JSON.parse(result.stdout);
+  return Array.isArray(pages) && pages.some((page: unknown) => branchRulesHaveRequiredChecks(page));
 }
 
 async function assertAutoMergeGateReady(
@@ -260,48 +264,64 @@ async function createOrUpdatePullRequest(
     return;
   }
 
-  await run(runner, ["git", "add", "--update"], { capture: false });
-  const diff = await run(runner, ["git", "diff", "--cached", "--quiet"], {
-    check: false
-  });
-  if (diff.code === 0) {
+  if (!(await gitHasChanges(runner, ["--cached"]))) {
     return;
   }
+  const remoteTip = await fetchRemoteTip(config.branch, runner);
+  const sameTree = remoteTip !== null && !(await gitHasChanges(runner, ["--cached", remoteTip]));
+  if (!sameTree && remoteTip !== config.expectedRemoteTip) {
+    throw new Error(`Remote update branch ${config.branch} changed since preparation`);
+  }
 
-  await run(runner, ["git", "commit", "--signoff", "-m", config.title, "-m", config.body], {
-    capture: false
-  });
-  await run(runner, ["git", "push", "--force-with-lease", "origin", `HEAD:${config.branch}`], {
-    capture: false
-  });
-
-  const prNumber = await existingPrNumber(config.branch, runner);
-  await ensureLabels(config.labels, runner);
-  const prCommand =
-    prNumber === undefined
-      ? [
-          "gh",
-          "pr",
-          "create",
-          "--base",
-          BASE_BRANCH,
-          "--head",
-          config.branch,
-          "--title",
-          config.title,
-          "--body",
-          config.body,
-          ...labelArgs(config.labels)
-        ]
-      : ["gh", "pr", "edit", prNumber, "--title", config.title, "--body", config.body];
-  await run(runner, prCommand, { capture: false });
-
-  const updatedPrNumber = prNumber ?? (await existingPrNumber(config.branch, runner));
-  if (config.autoMerge && updatedPrNumber !== undefined && repository !== undefined) {
-    await assertAutoMergeGateReady(repository, BASE_BRANCH, runner);
-    await run(runner, ["gh", "pr", "merge", updatedPrNumber, "--auto", "--squash"], {
+  const existing = await existingPullRequest(config.branch, runner);
+  const prNumber = existing?.number;
+  if (!config.autoMerge && existing?.autoMerge === true) {
+    await run(runner, ["gh", "pr", "merge", existing.number, "--disable-auto"], { capture: false });
+  }
+  if (!sameTree) {
+    await run(runner, ["git", "commit", "--signoff", "-m", config.title, "-m", config.body], {
       capture: false
     });
+    await run(
+      runner,
+      [
+        "git",
+        "push",
+        `--force-with-lease=refs/heads/${config.branch}:${config.expectedRemoteTip ?? ""}`,
+        "origin",
+        `HEAD:refs/heads/${config.branch}`
+      ],
+      { capture: false }
+    );
+  }
+
+  if (prNumber === undefined) {
+    await ensureLabels(config.labels, runner);
+  }
+  const prCommand = pullRequestCommand(prNumber, config);
+  if (prCommand !== null) {
+    await run(runner, prCommand, { capture: false });
+  }
+
+  const published = existing ?? (await existingPullRequest(config.branch, runner));
+  if (published === undefined) {
+    throw new Error("Expected an open pull request after publication");
+  }
+  if (config.autoMerge && repository !== undefined) {
+    await assertAutoMergeGateReady(repository, BASE_BRANCH, runner);
+    if (sameTree && existing?.autoMerge === true) {
+      return;
+    }
+    let head = remoteTip;
+    if (!sameTree || head === null) {
+      const commit = await run(runner, ["git", "rev-parse", "HEAD"]);
+      head = commit.stdout;
+    }
+    await run(
+      runner,
+      ["gh", "pr", "merge", published.number, "--auto", "--squash", "--match-head-commit", head],
+      { capture: false }
+    );
   }
 }
 
@@ -322,6 +342,6 @@ export {
   classicProtectionHasRequiredChecks,
   createOrUpdatePullRequest,
   parseConfig,
-  rulesetHasRequiredChecks
+  branchRulesHaveRequiredChecks
 };
 export type { PullRequestConfig };

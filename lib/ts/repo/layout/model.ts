@@ -3,17 +3,12 @@ import type {
   InputDecodeError,
   InternalInvariantError,
   Layout,
+  LayoutCommand,
   LayoutError,
-  LayoutNode,
-  SnapshotChangedComponent,
+  RepositorySnapshot,
   SnapshotChangedError,
   ToolExecutionError
 } from "coolheaded/repo/layout/types.ts";
-
-const REGULAR_FILE_NODE = true;
-
-const CUE_SCHEMA_NAME = "#Layout";
-const LAYOUT_SCHEMA_FILE_NAME = "layout.cue";
 
 function conformanceViolation(message: string): ConformanceViolation {
   return Object.assign(new Error(message), {
@@ -23,7 +18,7 @@ function conformanceViolation(message: string): ConformanceViolation {
 }
 
 function toolExecutionError(
-  command: string,
+  command: LayoutCommand,
   executable: string,
   args: readonly string[],
   exitCode: number | undefined,
@@ -58,65 +53,53 @@ function internalInvariantError(message: string): InternalInvariantError {
 }
 
 function snapshotChangedError(
-  beforeFingerprint: string,
-  afterFingerprint: string,
-  changedComponents: readonly SnapshotChangedComponent[]
+  before: RepositorySnapshot,
+  after: RepositorySnapshot
 ): SnapshotChangedError {
   return Object.assign(new Error("repository changed while layout was being checked"), {
-    afterFingerprint,
-    beforeFingerprint,
-    changedComponents,
+    after,
+    before,
     kind: "snapshotChanged" as const,
     name: "SnapshotChangedError"
   });
 }
 
-function isDirectoryNode(node: LayoutNode | undefined): node is Layout {
-  return typeof node === "object";
-}
-
-function insertGitPath(spec: Layout, path: string): Layout {
-  const segments = path.split("/");
-  const [segment] = segments;
-
-  if (typeof segment !== "string" || segment.length === 0) {
-    throw internalInvariantError(`Invalid git path: ${path}`);
-  }
-
-  if (segments.length === 1) {
-    const existingNode = spec[segment];
-    if (isDirectoryNode(existingNode)) {
-      throw internalInvariantError(`Git path conflicts with directory: ${path}`);
+class Directory extends Map<string, true | Directory> {
+  public asLayout(): Layout {
+    const entries: [string, true | Layout][] = [];
+    for (const [key, value] of this) {
+      entries.push([key, value === true ? true : value.asLayout()]);
     }
-
-    return {
-      ...spec,
-      [segment]: REGULAR_FILE_NODE
-    };
+    return Object.fromEntries(entries);
   }
-
-  const existingNode = spec[segment];
-  if (existingNode === REGULAR_FILE_NODE) {
-    throw internalInvariantError(`Git path conflicts with file: ${path}`);
-  }
-
-  const childTree = isDirectoryNode(existingNode) ? existingNode : {};
-  const childPath = segments.slice(1).join("/");
-
-  return {
-    ...spec,
-    [segment]: insertGitPath(childTree, childPath)
-  };
 }
 
 function layout(paths: readonly string[]): Layout {
-  let spec: Layout = {};
-
+  const root: Directory = new Directory();
   for (const path of paths) {
-    spec = insertGitPath(spec, path);
+    let current = root;
+    const parts = path.split("/");
+    for (const [position, part] of parts.entries()) {
+      if (part.length === 0) {
+        throw internalInvariantError(`Invalid git path: ${path}`);
+      }
+      const existing = current.get(part);
+      if (position === parts.length - 1) {
+        if (existing !== undefined && existing !== true) {
+          throw internalInvariantError(`Git path conflicts with directory: ${path}`);
+        }
+        current.set(part, true);
+      } else {
+        if (existing === true) {
+          throw internalInvariantError(`Git path conflicts with file: ${path}`);
+        }
+        const child: Directory = existing ?? new Directory();
+        current.set(part, child);
+        current = child;
+      }
+    }
   }
-
-  return spec;
+  return root.asLayout();
 }
 
 function isErrorRecord(error: unknown): error is Error & Readonly<Record<string, unknown>> {
@@ -143,8 +126,6 @@ function isToolExecutionError(error: unknown): error is ToolExecutionError {
 }
 
 export {
-  CUE_SCHEMA_NAME,
-  LAYOUT_SCHEMA_FILE_NAME,
   conformanceViolation,
   layout,
   inputDecodeError,

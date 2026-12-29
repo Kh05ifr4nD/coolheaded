@@ -1,9 +1,9 @@
 import { assertEquals, assertInstanceOf } from "coolheadedTestSupport/assert.ts";
 import { describe, it } from "bun:test";
-import { npmPackageHashConfig, npmPlatformPackageHashConfig } from "coolheaded/npm/packageHash.ts";
 import { Effect } from "effect";
 import { InvalidPackageHashConfigError } from "coolheaded/pin/packageHashConfig.ts";
 import type { JsonResponse } from "coolheaded/core/httpClient.ts";
+import { npmPackageHashConfig } from "coolheaded/npm/packageHash.ts";
 import { parseSriHash } from "coolheaded/pin/sriHash.ts";
 import { strictJsonClient } from "coolheadedTestSupport/httpClient.ts";
 
@@ -18,8 +18,6 @@ const REQUEST = {
 const SHA512_LINUX_ARM = parseSriHash(
   "sha512-AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=="
 );
-const SHA512_LINUX_X64 =
-  "sha512-AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw==";
 
 function metadata(value: unknown): JsonResponse {
   return {
@@ -85,40 +83,6 @@ describe("npm package hash boundaries", (): void => {
           systems: ["aarch64-darwin"],
           version: "1.0.0"
         })
-      )
-    );
-    assertInstanceOf(error, InvalidPackageHashConfigError);
-    strict.assertExhausted();
-  });
-
-  it("fails malformed platform integrity through package boundary", async (): Promise<void> => {
-    const strict = strictJsonClient([
-      {
-        effect: (): Effect.Effect<JsonResponse> =>
-          Effect.succeed(
-            metadata({
-              versions: {
-                "1.0.0-darwin-arm64": { dist: { integrity: "sha512-invalid" } },
-                "1.0.0-linux-arm64": { dist: { integrity: SHA512_LINUX_ARM } },
-                "1.0.0-linux-x64": { dist: { integrity: SHA512_LINUX_X64 } }
-              }
-            })
-          ),
-        request: REQUEST
-      }
-    ]);
-    const error = await Effect.runPromise(
-      Effect.flip(
-        npmPlatformPackageHashConfig(
-          "example",
-          "1.0.0",
-          {
-            "aarch64-darwin": "darwin-arm64",
-            "aarch64-linux": "linux-arm64",
-            "x86_64-linux": "linux-x64"
-          },
-          strict.client
-        )
       )
     );
     assertInstanceOf(error, InvalidPackageHashConfigError);

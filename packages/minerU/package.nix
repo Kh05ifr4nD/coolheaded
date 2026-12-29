@@ -28,6 +28,11 @@ else
           "mineru[torch,full]==${pin.version}"
           "mineru-vl-utils[mlx]; sys_platform == 'darwin' and platform_machine == 'arm64'"
         ];
+        # MLX 0.33 and OpenCV 5.1 require macOS 15 or newer for their arm64 wheels.
+        constraintDependencies = [
+          "mlx<0.33; sys_platform == 'darwin'"
+          "opencv-python<5.1; sys_platform == 'darwin'"
+        ];
         extraBuildDependencies = {
           jieba = [ "setuptools" ];
         };
@@ -67,7 +72,7 @@ else
           forbid("vllm")
           importlib.import_module("mlx.core")
           metalWheel = importlib.metadata.distribution("mlx-metal").read_text("WHEEL")
-          expectedTag = "-macosx_${toString packageLib.darwinTargetMajorVersion}_0_arm64"
+          expectedTag = "-macosx_${builtins.replaceStrings [ "." ] [ "_" ] packageLib.darwinMinVersion}_arm64"
           if metalWheel is None or not any(
               line.startswith("Tag: ") and line.endswith(expectedTag)
               for line in metalWheel.splitlines()
@@ -80,6 +85,7 @@ else
           require("torchvision")
           require("transformers")
           require("vllm")
+          importlib.import_module("cv2")
           importlib.import_module("torch")
           from mineru.model.vlm.engine_utils import ensure_vllm_transformers_compatibility
 
@@ -104,13 +110,12 @@ else
     nativeOverrides =
       final: prev:
       let
-        dependsOnTorch = oldAttrs: {
+        dependsOn = dependencies: oldAttrs: {
           passthru = oldAttrs.passthru // {
-            dependencies = oldAttrs.passthru.dependencies // {
-              torch = [ ];
-            };
+            dependencies = oldAttrs.passthru.dependencies // dependencies;
           };
         };
+        dependsOnTorch = dependsOn { torch = [ ]; };
       in
       packageLib.overrideIfPresent prev (
         {
@@ -136,11 +141,11 @@ else
               rm -f "$out/${sitePackages}/build_backend.py"
             '';
           };
-          opencv-python-headless = oldAttrs: {
-            postFixup = (oldAttrs.postFixup or "") + ''
-              rm -rf "$out/${sitePackages}/cv2"
-            '';
-          };
+          nccl-extensions = dependsOn (
+            lib.filterAttrs (
+              name: _: packageLib.cudaComponent name == "nvidia-nccl"
+            ) prev.torch.passthru.dependencies
+          );
           torch-c-dlpack-ext = oldAttrs: {
             postInstall = (oldAttrs.postInstall or "") + ''
               rm -f "$out/${sitePackages}/build_backend.py"

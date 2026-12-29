@@ -9,7 +9,7 @@ const PIN_FILE_PATH = scriptPath("pin.json", import.meta.url);
 const REPOSITORY_ROOT_PATH = scriptPath("../../", import.meta.url);
 const UV_LOCK_FILE_PATH = scriptPath("uv.lock", import.meta.url);
 
-runUpdateScript(import.meta.url, (args, runner) =>
+void runUpdateScript(import.meta.url, (args, runner) =>
   updateFlakeUvLock({
     args,
     latestVersion: () => latestPyPiVersion(PYPI_PACKAGE_NAME, fetchJsonClient),

@@ -2,8 +2,8 @@
 import { run, writeOutput, writeStderr } from "./process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { SYSTEM_TARGETS } from "coolheaded/system/target.ts";
-import { activatedCheck } from "./model.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 import { pathToFileURL } from "node:url";
 import process from "node:process";
 
@@ -13,7 +13,9 @@ const CHECK_DRV_PATHS_EXPR =
 type CheckDrvPaths = Readonly<Record<string, string>>;
 type CheckDrvPathsBySystem = Readonly<Record<string, CheckDrvPaths>>;
 type SystemTarget = (typeof SYSTEM_TARGETS)[number];
-type ActivatedCheck = ReturnType<typeof activatedCheck>;
+type Targets = Readonly<Record<string, readonly string[]>>;
+type CheckLane = Readonly<{ checks: string; runner: string; system: string }>;
+
 type ChangeEvent = Readonly<{
   readonly before?: string;
   readonly name?: string;
@@ -21,7 +23,7 @@ type ChangeEvent = Readonly<{
 
 function checksFromInput(value: string | undefined): readonly string[] {
   return [
-    ...new Set((value ?? "").split(" ").filter((name: string): boolean => name.length > 0))
+    ...new Set((value ?? "").split(/\s+/u).filter((name: string): boolean => name.length > 0))
   ].toSorted();
 }
 
@@ -51,8 +53,8 @@ async function checkDrvPaths(
     ["nix", "eval", "--json", `${flakeRef}#checks.${system}`, "--apply", CHECK_DRV_PATHS_EXPR],
     { capture: true }
   );
-  const value = JSON.parse(result.stdout);
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  const value: unknown = JSON.parse(result.stdout);
+  if (!isRecord(value)) {
     throw new TypeError(`Unexpected check drvPath map for ${system}`);
   }
 
@@ -102,140 +104,51 @@ function changedDerivationChecks(before: CheckDrvPaths, after: CheckDrvPaths): r
     .toSorted();
 }
 
-function changedActivatedChecks(
-  beforeBySystem: Readonly<CheckDrvPathsBySystem>,
-  afterBySystem: Readonly<CheckDrvPathsBySystem>
-): readonly ActivatedCheck[] {
-  return SYSTEM_TARGETS.flatMap((target: SystemTarget): readonly ActivatedCheck[] =>
-    changedDerivationChecks(
-      beforeBySystem[target.system] ?? {},
-      afterBySystem[target.system] ?? {}
-    ).map((name: string): ActivatedCheck => activatedCheck(name, target.runner, target.system))
-  );
-}
-
-function missingChecks(
-  requested: readonly string[],
-  availableBySystem: Readonly<Record<string, readonly string[]>>
-): readonly string[] {
-  const available = new Set(Object.values(availableBySystem).flat());
-  return requested.filter((name: string): boolean => !available.has(name));
-}
-
-function buildMatrix(
-  requested: readonly string[],
-  availableBySystem: Readonly<Record<string, readonly string[]>>
-): readonly ActivatedCheck[] {
-  return SYSTEM_TARGETS.flatMap((target: SystemTarget): readonly ActivatedCheck[] => {
-    const availableForSystem = availableBySystem[target.system];
-    const available = new Set(availableForSystem);
-    return requested
-      .filter((name: string): boolean => available.has(name))
-      .map((name: string): ActivatedCheck => activatedCheck(name, target.runner, target.system));
+function checkMatrix(targets: Targets, requested: readonly string[] = []): readonly CheckLane[] {
+  const available = new Set(Object.values(targets).flat());
+  const missing = requested.filter((name): boolean => !available.has(name));
+  if (missing.length > 0) {
+    throw new Error(`Unknown checks: ${missing.join(", ")}`);
+  }
+  return SYSTEM_TARGETS.flatMap(({ runner, system }): readonly CheckLane[] => {
+    const names = (targets[system] ?? []).filter(
+      (name) => requested.length === 0 || requested.includes(name)
+    );
+    return names.length === 0 ? [] : [{ checks: names.toSorted().join(" "), runner, system }];
   });
 }
 
-function changedFileCheckPrefix(file: string): string | null | undefined {
-  const packageMatch = /^packages\/(?<prefix>[^/]+)\//u.exec(file);
-  if (packageMatch?.groups?.["prefix"] !== undefined) {
-    return packageMatch.groups["prefix"];
-  }
-
-  const homeModuleMatch = /^homeModules\/(?<prefix>[^/]+)\.nix$/u.exec(file);
-  if (homeModuleMatch?.groups?.["prefix"] !== undefined) {
-    return homeModuleMatch.groups["prefix"];
-  }
-
-  if (file === "layout.cue" || file.startsWith(".github/") || file.startsWith("tests/")) {
-    return null;
-  }
-
-  return undefined;
-}
-
-function checkBelongsToPrefix(name: string, prefix: string): boolean {
-  return name === prefix || (name.startsWith(prefix) && /^[A-Z]/u.test(name.slice(prefix.length)));
-}
-
-function checksFromChangedFiles(
-  files: readonly string[],
-  availableBySystem: Readonly<Record<string, readonly string[]>>
-): readonly string[] {
-  const available = [...new Set(Object.values(availableBySystem).flat())].toSorted();
-  const prefixes = new Set<string>();
-
-  for (const file of files) {
-    const prefix = changedFileCheckPrefix(file);
-    if (prefix === undefined) {
-      return available;
-    }
-    if (prefix !== null) {
-      prefixes.add(prefix);
-    }
-  }
-
-  const requested = available.filter((name: string): boolean =>
-    [...prefixes].some((prefix: string): boolean => checkBelongsToPrefix(name, prefix))
+function changedActivatedChecks(
+  before: CheckDrvPathsBySystem,
+  after: CheckDrvPathsBySystem
+): readonly CheckLane[] {
+  const changed = Object.fromEntries(
+    SYSTEM_TARGETS.map(({ system }) => [
+      system,
+      changedDerivationChecks(before[system] ?? {}, after[system] ?? {})
+    ])
   );
-  const everyPrefixMatched = [...prefixes].every((prefix: string): boolean =>
-    requested.some((name: string): boolean => checkBelongsToPrefix(name, prefix))
-  );
-  return everyPrefixMatched ? requested : available;
-}
-
-async function resolvedBaselineRevision(
-  baselineRevision: string,
-  runner: CommandRunner
-): Promise<string | undefined> {
-  try {
-    const result = await run(
-      runner,
-      ["git", "rev-parse", "--verify", `${baselineRevision}^{commit}`],
-      { capture: true }
-    );
-    return result.stdout.trim();
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const errorSummary = errorMessage.trim().split("\n").at(-1) ?? errorMessage;
-    await writeStderr(`Baseline resolution failed; activating all checks: ${errorSummary}`);
-    return undefined;
-  }
+  return checkMatrix(changed);
 }
 
 async function checkedOutBaseChangedChecks(
   currentDrvPathsBySystem: CheckDrvPathsBySystem,
-  availableBySystem: Readonly<Record<string, readonly string[]>>,
   baselineRevision: string,
   runner: CommandRunner
-): Promise<readonly ActivatedCheck[]> {
-  const resolvedRevision = await resolvedBaselineRevision(baselineRevision, runner);
-  if (resolvedRevision === undefined) {
-    return buildMatrix(
-      [...new Set(Object.values(availableBySystem).flat())].toSorted(),
-      availableBySystem
-    );
-  }
-
+): Promise<readonly CheckLane[]> {
   try {
-    return changedActivatedChecks(
-      await checkDrvPathsBySystem(localGitFlakeRef(resolvedRevision), runner),
-      currentDrvPathsBySystem
-    );
+    const result = await run(runner, [
+      "git",
+      "rev-parse",
+      "--verify",
+      `${baselineRevision}^{commit}`
+    ]);
+    const baseline = await checkDrvPathsBySystem(localGitFlakeRef(result.stdout.trim()), runner);
+    return changedActivatedChecks(baseline, currentDrvPathsBySystem);
   } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const errorSummary = errorMessage.trim().split("\n").at(-1) ?? errorMessage;
-    await writeStderr(
-      `Base check evaluation failed; falling back to changed-path impact: ${errorSummary}`
-    );
-    const result = await run(
-      runner,
-      ["git", "diff", "--name-only", resolvedRevision, "HEAD", "--"],
-      { capture: true }
-    );
-    const changedFiles = result.stdout
-      .split("\n")
-      .filter((file: string): boolean => file.length > 0);
-    return buildMatrix(checksFromChangedFiles(changedFiles, availableBySystem), availableBySystem);
+    const reason = error instanceof Error ? error.message : String(error);
+    await writeStderr(`Unable to establish baseline, checking all targets. ${reason}`);
+    return changedActivatedChecks({}, currentDrvPathsBySystem);
   }
 }
 
@@ -247,30 +160,16 @@ async function requestedActivatedChecks(
   event: ChangeEvent,
   checksInput: string | undefined,
   activateAllChecks: string | undefined,
-  availableBySystem: Readonly<Record<string, readonly string[]>>,
   currentDrvPathsBySystem: CheckDrvPathsBySystem,
   runner: CommandRunner
-): Promise<readonly ActivatedCheck[]> {
-  if (activateAllChecks === "true") {
-    return buildMatrix(
-      [...new Set(Object.values(availableBySystem).flat())].toSorted(),
-      availableBySystem
-    );
+): Promise<readonly CheckLane[]> {
+  const explicit = activateAllChecks === "true" ? [] : checksFromInput(checksInput);
+  if (activateAllChecks === "true" || explicit.length > 0) {
+    return checkMatrix(availableChecksBySystem(currentDrvPathsBySystem), explicit);
   }
-
-  const explicit = checksFromInput(checksInput);
-  if (explicit.length > 0) {
-    const missing = missingChecks(explicit, availableBySystem);
-    if (missing.length > 0) {
-      throw new Error(`Unknown checks.<system> attrs: ${missing.join(", ")}`);
-    }
-    return buildMatrix(explicit, availableBySystem);
-  }
-
   if (comparesCheckedOutBase(event.name)) {
     return await checkedOutBaseChangedChecks(
       currentDrvPathsBySystem,
-      availableBySystem,
       selectBaselineRevision(event.name, event.before),
       runner
     );
@@ -281,7 +180,6 @@ async function requestedActivatedChecks(
 
 async function discoverChangeImpact(runner: CommandRunner): Promise<void> {
   const currentDrvPathsBySystem = await checkDrvPathsBySystem(".", runner);
-  const availableBySystem = availableChecksBySystem(currentDrvPathsBySystem);
   const eventName = Bun.env["GITHUB_EVENT_NAME"];
   const eventBefore = Bun.env["GITHUB_EVENT_BEFORE"];
   const event: ChangeEvent = {
@@ -293,7 +191,6 @@ async function discoverChangeImpact(runner: CommandRunner): Promise<void> {
     event,
     Bun.env["CHECKS"],
     Bun.env["ACTIVATE_ALL_CHECKS"],
-    availableBySystem,
     currentDrvPathsBySystem,
     runner
   );
@@ -307,10 +204,9 @@ if (import.meta.main) {
 }
 
 export {
-  buildMatrix,
+  checkMatrix,
   changedActivatedChecks,
   changedDerivationChecks,
-  checksFromChangedFiles,
   comparesCheckedOutBase,
   checksFromInput,
   requestedActivatedChecks,

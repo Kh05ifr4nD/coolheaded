@@ -1,11 +1,17 @@
 #!/usr/bin/env bun
 import { readJson, writeOutput } from "coolheadedCi/process.ts";
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
-import type { UpdateLane } from "coolheadedCi/model.ts";
 import type { VersionSchemeName } from "coolheaded/core/version.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
 import { discoverPackage } from "./discover/package.ts";
 import { flakeInputUpdates } from "./discover/flakeInput.ts";
+
+interface UpdateLane {
+  readonly currentVersion: string;
+  readonly kind: "bunDependencies" | "flakeInput" | "package";
+  readonly name: string;
+  readonly versionScheme?: VersionSchemeName;
+}
 
 interface DiscoverySelection {
   readonly bunDependencies: boolean;
@@ -15,24 +21,6 @@ interface DiscoverySelection {
   readonly packages: boolean;
 }
 
-type DiscoveryAction =
-  | Readonly<{ readonly kind: "bunDependencies" }>
-  | Readonly<{ readonly kind: "flakeInput"; readonly names: readonly string[] | null }>
-  | Readonly<{ readonly kind: "package"; readonly names: readonly string[] | null }>;
-
-interface DiscoveryState {
-  readonly flakeInputLanes: readonly Readonly<{
-    readonly currentVersion: string;
-    readonly name: string;
-  }>[];
-  readonly includeBunDependencies: boolean;
-  readonly packageLanes: readonly Readonly<{
-    readonly currentVersion: string;
-    readonly name: string;
-    readonly versionScheme: VersionSchemeName;
-  }>[];
-}
-
 function enabled(name: string): boolean {
   return Bun.env[name] !== "false";
 }
@@ -40,20 +28,6 @@ function enabled(name: string): boolean {
 function filteredNames(name: string): readonly string[] | null {
   const value = Bun.env[name]?.trim();
   return value === undefined || value.length === 0 ? null : value.split(/\s+/u);
-}
-
-function discoveryPlan(selection: Readonly<DiscoverySelection>): readonly DiscoveryAction[] {
-  return [
-    ...(selection.packages
-      ? ([{ kind: "package", names: selection.packageNames }] satisfies DiscoveryAction[])
-      : []),
-    ...(selection.flakeInputs
-      ? ([{ kind: "flakeInput", names: selection.flakeInputNames }] satisfies DiscoveryAction[])
-      : []),
-    ...(selection.bunDependencies
-      ? ([{ kind: "bunDependencies" }] satisfies DiscoveryAction[])
-      : [])
-  ];
 }
 
 function updateLanes(
@@ -92,48 +66,27 @@ function updateLanes(
 }
 
 async function discoverUpdateLanes(
-  plan: readonly DiscoveryAction[],
+  selection: Readonly<DiscoverySelection>,
   runner: CommandRunner
 ): Promise<readonly UpdateLane[]> {
-  async function applyActions(
-    remaining: readonly DiscoveryAction[],
-    state: Readonly<DiscoveryState>
-  ): Promise<Readonly<DiscoveryState>> {
-    const [action, ...rest] = remaining;
-    if (action === undefined) {
-      return state;
-    }
-    if (action.kind === "package") {
-      return applyActions(rest, {
-        ...state,
-        packageLanes: await discoverPackage(runner, action.names)
-      });
-    }
-    if (action.kind === "flakeInput") {
-      return applyActions(rest, {
-        ...state,
-        flakeInputLanes: flakeInputUpdates(await readJson("flake.lock"), action.names)
-      });
-    }
-    return applyActions(rest, { ...state, includeBunDependencies: true });
-  }
-  const state = await applyActions(plan, {
-    flakeInputLanes: [],
-    includeBunDependencies: false,
-    packageLanes: []
-  });
-  return updateLanes(state.packageLanes, state.flakeInputLanes, state.includeBunDependencies);
+  const packageLanes = selection.packages
+    ? await discoverPackage(runner, selection.packageNames)
+    : [];
+  const flakeInputLanes = selection.flakeInputs
+    ? flakeInputUpdates(await readJson("flake.lock"), selection.flakeInputNames)
+    : [];
+  return updateLanes(packageLanes, flakeInputLanes, selection.bunDependencies);
 }
 
 async function main(): Promise<void> {
   const include = await discoverUpdateLanes(
-    discoveryPlan({
+    {
       bunDependencies: enabled("UPDATE_BUN_DEPENDENCIES"),
       flakeInputNames: filteredNames("INPUTS"),
       flakeInputs: enabled("UPDATE_FLAKE_INPUTS"),
       packageNames: filteredNames("PACKAGES"),
       packages: enabled("UPDATE_PACKAGES")
-    }),
+    },
     bunCommandRunner
   );
   await writeOutput("matrix", JSON.stringify({ include }));
@@ -144,5 +97,5 @@ if (import.meta.main) {
   void main();
 }
 
-export { discoverUpdateLanes, discoveryPlan, updateLanes };
-export type { DiscoveryAction, DiscoverySelection };
+export { discoverUpdateLanes, updateLanes };
+export type { DiscoverySelection };

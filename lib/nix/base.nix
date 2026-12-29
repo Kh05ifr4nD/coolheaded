@@ -11,7 +11,6 @@ let
   inherit (stdenv.hostPlatform) system;
 
   systemConfig = builtins.fromJSON (builtins.readFile ../ts/system/targets.json);
-  systemTargetsConfig = systemConfig.targets;
 
   canExecute = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
   isLinux = stdenv.hostPlatform.isLinux;
@@ -22,36 +21,14 @@ let
     else
       packageDirectory + "/pin.json";
 
-  supportedSystems = map (target: target.system) systemTargetsConfig;
+  supportedSystems = builtins.attrNames systemConfig;
+  rustTargetTriples = builtins.mapAttrs (_: target: target.rustTargetTriple) systemConfig;
+  npmReleaseTargets = builtins.mapAttrs (_: target: target.npmReleaseTarget) systemConfig;
+  pythonEnvironmentMarkers = map (target: target.pythonEnvironmentMarker) (
+    builtins.attrValues systemConfig
+  );
 
-  targetAttrs =
-    field:
-    lib.listToAttrs (
-      map (target: {
-        name = target.system;
-        value = target.${field};
-      }) systemTargetsConfig
-    );
-
-  systemTargets = targetAttrs "system";
-
-  rustTargetTriples = targetAttrs "rustTargetTriple";
-
-  npmReleaseTargets = targetAttrs "npmReleaseTarget";
-
-  pythonEnvironmentMarkers = map (target: target.pythonEnvironmentMarker) systemTargetsConfig;
-
-  darwinTargetMajorVersion =
-    let
-      darwinTarget = lib.findFirst (
-        target: lib.hasSuffix "-darwin" target.system
-      ) (throw "Missing Darwin target in targets.json") systemTargetsConfig;
-      match = builtins.match "macos-([0-9]+)" darwinTarget.runner;
-    in
-    if match == null then
-      throw "Invalid Darwin runner version in targets.json: ${darwinTarget.runner}"
-    else
-      lib.toInt (builtins.elemAt match 0);
+  darwinMinVersion = stdenv.hostPlatform.darwinMinVersion;
 
   releaseTarget =
     pname: targets: targets.${system} or (throw "Unsupported system for ${pname}: ${system}");
@@ -245,7 +222,7 @@ in
 {
   inherit
     canExecute
-    darwinTargetMajorVersion
+    darwinMinVersion
     defaultPinPath
     isLinux
     mkBinaryPackage
@@ -263,7 +240,6 @@ in
     stdenv
     supportedSystems
     system
-    systemTargets
     versionCheckHook
     ;
 }

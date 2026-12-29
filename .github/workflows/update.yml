@@ -73,11 +73,15 @@ jobs:
           ref: main
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Configure update branch identity
+        run: |
+          git config user.name "kh05ifr4nd-coolheaded[bot]"
+          git config user.email "292306314+kh05ifr4nd-coolheaded[bot]@users.noreply.github.com"
       - name: Prepare update branch
+        id: prepare
         env:
           UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/bunDependencies' }}
-          UPDATE_BASE_REF: main
-        run: nix develop -c bun run .github/ci/update/branch.ts "$UPDATE_BRANCH" "$UPDATE_BASE_REF"
+        run: nix develop -c bun run .github/ci/update/branch.ts "$UPDATE_BRANCH"
       - id: update
         name: Run update
         env:
@@ -97,40 +101,26 @@ jobs:
               ;;
           esac
       - if: steps.update.outputs.updated == 'true'
-        id: format
-        name: Format update
+        name: Format updated files
         run: |
-          git diff --name-only -z -- . > "$RUNNER_TEMP/update-files-before-format"
-          nix fmt
+          git diff --name-only -z > "$RUNNER_TEMP/update-files"
+          mapfile -d '' -t files < "$RUNNER_TEMP/update-files"
+          nix fmt -- "${files[@]}"
           nix fmt -- --no-cache --fail-on-change
-          git diff --name-only -z -- . > "$RUNNER_TEMP/update-files-after-format"
-          if cmp -s "$RUNNER_TEMP/update-files-before-format" "$RUNNER_TEMP/update-files-after-format"; then
-            echo "expanded=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "expanded=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.update.outputs.updated == 'true'
-        name: Create update patch
-        env:
-          ARTIFACT: ${{ runner.temp }}/update-artifact
-          UPDATE_BASE_REF: main
-        run: |
-          mkdir -p "$ARTIFACT"
-          git diff --binary origin/main -- . > "$ARTIFACT/update.patch"
-          test -s "$ARTIFACT/update.patch"
-      - name: Write update metadata
+      - name: Prepare patch and metadata
         env:
           ARTIFACT: ${{ runner.temp }}/update-artifact
           CHANGELOG: ${{ steps.update.outputs.changelog }}
-          FORMAT_EXPANDED: ${{ steps.format.outputs.expanded || 'false' }}
           NEW_VERSION: ${{ steps.update.outputs.newVersion }}
+          EXPECTED_REMOTE_TIP: ${{ steps.prepare.outputs.expectedRemoteTip }}
           UPDATED: ${{ steps.update.outputs.updated }}
         run: |
           mkdir -p "$ARTIFACT"
+          git diff --binary origin/main -- . > "$ARTIFACT/update.patch"
           printf '%s' "$UPDATED" > "$ARTIFACT/updated"
           printf '%s' "$NEW_VERSION" > "$ARTIFACT/newVersion"
           printf '%s' "$CHANGELOG" > "$ARTIFACT/changelog"
-          printf '%s' "$FORMAT_EXPANDED" > "$ARTIFACT/formatExpanded"
+          printf '%s' "$EXPECTED_REMOTE_TIP" > "$ARTIFACT/expectedRemoteTip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-${{ matrix.kind }}-${{ matrix.name }}
@@ -139,7 +129,7 @@ jobs:
           retention-days: 1
   publish:
     needs: [discover, prepare]
-    if: needs.discover.outputs.hasUpdates == 'true'
+    if: ${{ !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.hasUpdates == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -147,17 +137,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-          ref: main
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - name: Compile trusted publisher
-        run: >-
-          nix shell --inputs-from . nixpkgs#bun -c bun build --compile
-          --no-compile-autoload-dotenv --no-compile-autoload-bunfig
-          --outfile "$RUNNER_TEMP/pull-request" .github/ci/update/pullRequest.ts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: update-${{ matrix.kind }}-${{ matrix.name }}
@@ -168,35 +147,61 @@ jobs:
           ARTIFACT: ${{ runner.temp }}/update-artifact
         run: |
           updated="$(cat "$ARTIFACT/updated")"
-          formatExpanded="$(cat "$ARTIFACT/formatExpanded")"
           newVersion="$(cat "$ARTIFACT/newVersion")"
+          test -f "$ARTIFACT/update.patch"
+          publish=false
+          if test -s "$ARTIFACT/update.patch"; then publish=true; fi
           case "$updated" in
             true|false) ;;
             *) echo "Invalid update status: $updated" >&2; exit 1 ;;
-          esac
-          case "$formatExpanded" in
-            true|false) ;;
-            *) echo "Invalid format scope: $formatExpanded" >&2; exit 1 ;;
           esac
           case "$newVersion" in
             *$'\n'*) echo "Invalid multiline version" >&2; exit 1 ;;
           esac
           {
             printf 'updated=%s\n' "$updated"
-            printf 'formatExpanded=%s\n' "$formatExpanded"
             printf 'newVersion=%s\n' "$newVersion"
+            printf 'publish=%s\n' "$publish"
           } >> "$GITHUB_OUTPUT"
-      - if: steps.artifact.outputs.updated == 'true'
+      - if: steps.artifact.outputs.publish == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: main
+      - if: steps.artifact.outputs.publish == 'true'
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - if: steps.artifact.outputs.publish == 'true'
+        name: Compile trusted publisher
+        run: >-
+          nix shell --inputs-from . nixpkgs#bun -c bun build --compile
+          --no-compile-autoload-dotenv --no-compile-autoload-bunfig
+          --outfile "$RUNNER_TEMP/pull-request" .github/ci/update/pullRequest.ts
+      - if: steps.artifact.outputs.publish == 'true'
         name: Apply update patch
         env:
           ARTIFACT: ${{ runner.temp }}/update-artifact
-          UPDATE_BRANCH: ${{ matrix.kind == 'package' && format('update/package/{0}', matrix.name) || matrix.kind == 'flakeInput' && format('update/flakeInput/{0}', matrix.name) || 'update/bunDependencies' }}
         run: |
           git apply --check "$ARTIFACT/update.patch"
           git apply --index "$ARTIFACT/update.patch"
           git diff --cached --check
-          git fetch origin "$UPDATE_BRANCH:refs/remotes/origin/$UPDATE_BRANCH" || true
-      - if: steps.artifact.outputs.updated == 'true'
+      - if: steps.artifact.outputs.publish == 'true'
+        name: Validate update patch scope
+        env:
+          UPDATE_KIND: ${{ matrix.kind }}
+          PACKAGE_NAME: ${{ matrix.name }}
+        run: |
+          git diff --cached --name-only --no-renames -z > "$RUNNER_TEMP/patch-files"
+          while IFS= read -r -d '' file; do
+            case "$UPDATE_KIND:$file" in
+              package:packages/"$PACKAGE_NAME"/pin.json|package:packages/"$PACKAGE_NAME"/package-lock.json) ;;
+              package:packages/"$PACKAGE_NAME"/uv.lock|package:packages/"$PACKAGE_NAME"/rustToolchain.json|package:packages/"$PACKAGE_NAME"/commentChecker.json) ;;
+              flakeInput:flake.lock|bunDependencies:package.json|bunDependencies:bun.lock) ;;
+              flakeInput:flake/bunDependencies.nix|bunDependencies:flake/bunDependencies.nix) ;;
+              *) echo "Unexpected update path $file" >&2; exit 1 ;;
+            esac
+          done < "$RUNNER_TEMP/patch-files"
+      - if: steps.artifact.outputs.publish == 'true'
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
@@ -205,7 +210,7 @@ jobs:
           permission-contents: write
           permission-issues: write
           permission-pull-requests: write
-      - if: steps.artifact.outputs.updated == 'true'
+      - if: steps.artifact.outputs.publish == 'true'
         name: Authenticate publisher
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -213,7 +218,7 @@ jobs:
           git config user.name "kh05ifr4nd-coolheaded[bot]"
           git config user.email "292306314+kh05ifr4nd-coolheaded[bot]@users.noreply.github.com"
           gh auth setup-git
-      - if: steps.artifact.outputs.updated == 'true'
+      - if: steps.artifact.outputs.publish == 'true'
         name: Publish update
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -221,7 +226,9 @@ jobs:
           UPDATE_BODY: ${{ matrix.kind == 'package' && format('Automated package update for {0} from {1} to {2}.', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || matrix.kind == 'flakeInput' && format('Automated flake input update for {0} from {1} to {2}.', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || '' }}
           UPDATE_LABELS: ${{ matrix.kind == 'package' && 'dependencies,automated,package' || matrix.kind == 'flakeInput' && 'dependencies,automated,flakeInput' || 'dependencies,automated,bunDependencies' }}
           UPDATE_TITLE: >-
-            ${{ matrix.kind == 'package' && format('{0}: {1} -> {2}', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || matrix.kind == 'flakeInput' && format('flake.lock: update {0}', matrix.name) || 'bun.lock: update Bun dependencies' }}
+            ${{ steps.artifact.outputs.updated == 'false' && format('Update {0}', matrix.name) || matrix.kind == 'package' && format('{0}: {1} -> {2}', matrix.name, matrix.currentVersion, steps.artifact.outputs.newVersion) || matrix.kind == 'flakeInput' && format('flake.lock: update {0}', matrix.name) || 'bun.lock: update Bun dependencies' }}
+          UPDATED: ${{ steps.artifact.outputs.updated }}
+          UPDATE_AUTO_MERGE: ${{ (github.event_name != 'workflow_dispatch' || inputs.autoMerge != false) }}
         run: |
           changelog="$(cat "$RUNNER_TEMP/update-artifact/changelog")"
           body="$UPDATE_BODY"
@@ -230,9 +237,16 @@ jobs:
           elif [ "${{ matrix.kind }}" = bunDependencies ]; then
             body="$changelog"
           fi
+          preserve_args=()
+          if [ "$UPDATED" = false ]; then
+            body="Prepared update branch $UPDATE_BRANCH contains existing changes; this run found no additional changes."
+            preserve_args+=(--preserve-existing)
+          fi
           "$RUNNER_TEMP/pull-request" \
             --branch "$UPDATE_BRANCH" \
             --title "$UPDATE_TITLE" \
             --body "$body" \
             --labels "$UPDATE_LABELS" \
-            --auto-merge "${{ (github.event_name != 'workflow_dispatch' || inputs.autoMerge != false) && steps.artifact.outputs.formatExpanded != 'true' }}"
+            --expected-remote-tip "$(cat "$RUNNER_TEMP/update-artifact/expectedRemoteTip")" \
+            "${preserve_args[@]}" \
+            --auto-merge "$UPDATE_AUTO_MERGE"

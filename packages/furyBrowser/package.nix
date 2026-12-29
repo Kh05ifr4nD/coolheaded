@@ -37,6 +37,17 @@ stdenvNoCC.mkDerivation {
     runHook postInstall
   '';
 
+  doInstallCheck = packageLib.canExecute;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    contents="$out/Applications/Fury.app/Contents"
+    test -x "$out/bin/furyBrowser"
+    executable=$(/usr/bin/plutil -extract CFBundleExecutable raw "$contents/Info.plist")
+    test -x "$contents/MacOS/$executable"
+    test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")" = "${pin.version}"
+    runHook postInstallCheck
+  '';
+
   meta = {
     description = "Free, open-source anti-detect browser";
     homepage = "https://furybrowser.dev";

@@ -1,23 +1,22 @@
-#!/usr/bin/env bun
-import { isRecord, readJson, writeOutput } from "coolheadedCi/process.ts";
+import { isRecord } from "coolheaded/core/record.ts";
 
 interface MatrixItem {
   readonly currentVersion: string;
   readonly name: string;
 }
 
-function lockNodes(lock: unknown): Readonly<Record<string, unknown>> {
+function inputNodes(lock: unknown): Readonly<{
+  readonly inputs: Readonly<Record<string, string>>;
+  readonly nodes: Readonly<Record<string, unknown>>;
+}> {
   if (!isRecord(lock) || !isRecord(lock["nodes"])) {
-    return {};
+    return { inputs: {}, nodes: {} };
   }
-
-  return lock["nodes"];
-}
-
-function rootInputs(nodes: Readonly<Record<string, unknown>>): Readonly<Record<string, string>> {
-  const { root } = nodes;
+  const { nodes } = lock;
+  const rootName = lock["root"] ?? "root";
+  const root = typeof rootName === "string" ? nodes[rootName] : undefined;
   if (!isRecord(root) || !isRecord(root["inputs"])) {
-    return {};
+    return { inputs: {}, nodes };
   }
 
   const inputs: Record<string, string> = {};
@@ -27,10 +26,10 @@ function rootInputs(nodes: Readonly<Record<string, unknown>>): Readonly<Record<s
     }
   }
 
-  return inputs;
+  return { inputs, nodes };
 }
 
-function lockedRev(node: unknown): string {
+function lockedRevision(node: unknown): string {
   if (!isRecord(node) || !isRecord(node["locked"])) {
     return "unknown";
   }
@@ -40,15 +39,9 @@ function lockedRev(node: unknown): string {
   return typeof rev === "string" ? rev.slice(0, 8) : "unknown";
 }
 
-function filteredNames(): readonly string[] | null {
-  const inputs = Bun.env["INPUTS"]?.trim();
-  return inputs === undefined || inputs.length === 0 ? null : inputs.split(/\s+/u);
-}
-
 function flakeInputUpdates(lock: unknown, names: readonly string[] | null): readonly MatrixItem[] {
-  const nodes = lockNodes(lock);
-  const inputs = rootInputs(nodes);
-  const selectedNames = names ?? Object.keys(inputs).toSorted();
+  const { inputs, nodes } = inputNodes(lock);
+  const selectedNames = names === null ? Object.keys(inputs).toSorted() : [...new Set(names)];
 
   return selectedNames.flatMap((name: string): readonly MatrixItem[] => {
     const nodeName = inputs[name];
@@ -59,26 +52,18 @@ function flakeInputUpdates(lock: unknown, names: readonly string[] | null): read
 
     return [
       {
-        currentVersion: lockedRev(node),
+        currentVersion: lockedRevision(node),
         name
       }
     ];
   });
 }
 
-async function discoverFlakeInput(): Promise<readonly MatrixItem[]> {
-  return flakeInputUpdates(await readJson("flake.lock"), filteredNames());
+function flakeInputRevision(lock: unknown, name: string): string {
+  const { inputs, nodes } = inputNodes(lock);
+  const nodeName = inputs[name];
+  return nodeName === undefined ? "unknown" : lockedRevision(nodes[nodeName]);
 }
 
-async function main(): Promise<void> {
-  const include = await discoverFlakeInput();
-  await writeOutput("matrix", JSON.stringify({ include }));
-  await writeOutput("hasUpdates", String(include.length > 0));
-}
-
-if (import.meta.main) {
-  void main();
-}
-
-export { discoverFlakeInput, flakeInputUpdates };
+export { flakeInputRevision, flakeInputUpdates };
 export type { MatrixItem };

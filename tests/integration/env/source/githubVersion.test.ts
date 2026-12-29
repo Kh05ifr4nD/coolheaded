@@ -266,7 +266,6 @@ test(canonicalContinuationName, async (): Promise<void> => {
     defineReplayTarget(
       "tests/integration/env/source/githubVersion.test.ts",
       canonicalContinuationName,
-      undefined,
       ["GH_TOKEN", "GITHUB_TOKEN"]
     ),
     fc.asyncProperty(
@@ -307,7 +306,6 @@ test(rejectedContinuationName, async (): Promise<void> => {
     defineReplayTarget(
       "tests/integration/env/source/githubVersion.test.ts",
       rejectedContinuationName,
-      undefined,
       ["GH_TOKEN", "GITHUB_TOKEN"]
     ),
     fc.asyncProperty(

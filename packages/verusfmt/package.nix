@@ -40,7 +40,11 @@ packageLib.mkGitHubReleaseBinaryPackage {
     cat > "$sample" <<'EOF'
     verus!{proof fn ok(){}}
     EOF
+    cp "$sample" "$sample.orig"
     "$out/bin/verusfmt" "$sample"
+    if cmp -s "$sample.orig" "$sample"; then
+      failCheck "verusfmt left the unformatted sample unchanged"
+    fi
     "$out/bin/verusfmt" --check "$sample"
   '';
 

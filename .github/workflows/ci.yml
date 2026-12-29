@@ -138,7 +138,7 @@ jobs:
   buildActivatedCheck:
     needs: discoverChangeImpact
     if: needs.discoverChangeImpact.outputs.hasActivatedChecks == 'true'
-    name: "buildActivatedCheck (${{ matrix.kind }}: ${{ matrix.name }}, ${{ matrix.runner }}, ${{ matrix.system }})"
+    name: "buildActivatedCheck (${{ matrix.runner }}, ${{ matrix.system }})"
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -155,7 +155,15 @@ jobs:
             fallback = true
             connect-timeout = 5
       - name: Build activated check
-        run: nix build ".#checks.${{ matrix.system }}.${{ matrix.name }}" --no-link --print-build-logs
+        env:
+          TARGET_SYSTEM: ${{ matrix.system }}
+          ACTIVATED_CHECKS: ${{ matrix.checks }}
+        run: |
+          installables=()
+          for name in $ACTIVATED_CHECKS; do
+            installables+=(".#checks.${TARGET_SYSTEM}.${name}")
+          done
+          nix build --no-link --print-build-logs --keep-going "${installables[@]}"
   activatedCheckGate:
     needs:
       - discoverChangeImpact

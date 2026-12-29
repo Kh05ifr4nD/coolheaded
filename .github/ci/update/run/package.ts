@@ -2,10 +2,7 @@
 import {
   assertOnlyChangedFiles,
   changedFiles,
-  currentSystem,
   gitHasChanges,
-  isRecord,
-  nixEvalRaw,
   run,
   writeOutput
 } from "coolheadedCi/process.ts";
@@ -13,74 +10,9 @@ import { semverVersionScheme, versionSchemeFromName } from "coolheaded/core/vers
 import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { UpdateError } from "coolheaded/core/updateScript.ts";
 import { bunCommandRunner } from "coolheaded/core/bunCommandRunner.ts";
+import { discoverPackage } from "coolheadedCi/update/discover/package.ts";
 
 type VersionScheme = ReturnType<typeof versionSchemeFromName>;
-
-const PACKAGE_UPDATE_ALLOWED_FILES_EXPR = `
-let
-  config = builtins.fromJSON (builtins.getEnv "PACKAGE_UPDATE_CONFIG");
-  flake = builtins.getFlake (toString ./.);
-  systems = builtins.attrNames flake.packages;
-  availableSystems = builtins.filter (
-    system: builtins.hasAttr config.name flake.packages.\${system}
-  ) systems;
-  system =
-    if builtins.elem config.currentSystem availableSystems then
-      config.currentSystem
-    else
-      builtins.head availableSystems;
-  package = builtins.getAttr config.name flake.packages.\${system};
-in
-  {
-    inherit system;
-    updateAllowedFiles = package.passthru.updateAllowedFiles or [];
-  }
-`;
-
-interface PackageUpdateConfig {
-  readonly allowedFiles: readonly string[];
-  readonly system: string;
-}
-
-function isStringList(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((item: unknown): boolean => typeof item === "string");
-}
-
-function parsePackageUpdateConfig(value: unknown): PackageUpdateConfig {
-  if (!isRecord(value) || typeof value["system"] !== "string") {
-    throw new Error("Invalid package update allowed files JSON");
-  }
-
-  const allowedFiles = value["updateAllowedFiles"];
-  if (!isStringList(allowedFiles)) {
-    throw new Error("Invalid package update allowed files JSON");
-  }
-
-  return { allowedFiles, system: value["system"] };
-}
-
-async function packageUpdateConfig(
-  system: string,
-  name: string,
-  runner: CommandRunner
-): Promise<PackageUpdateConfig> {
-  const result = await run(
-    runner,
-    ["nix", "eval", "--json", "--impure", "--expr", PACKAGE_UPDATE_ALLOWED_FILES_EXPR],
-    {
-      capture: true,
-      env: {
-        PACKAGE_UPDATE_CONFIG: JSON.stringify({ currentSystem: system, name })
-      }
-    }
-  );
-  const parsed: unknown = JSON.parse(result.stdout);
-  return parsePackageUpdateConfig(parsed);
-}
-
-function packageAllowedFile(name: string, extraFiles: readonly string[], file: string): boolean {
-  return file.startsWith(`packages/${name}/`) || extraFiles.includes(file);
-}
 
 function assertVersionAdvanced(
   name: string,
@@ -119,34 +51,22 @@ async function runPackage(
     ["bun", "run", `packages/${name}/update.ts`, ...(version === undefined ? [] : [version])],
     { capture: false }
   );
-
   if (!(await gitHasChanges(runner))) {
     await writeOutput("updated", "false");
     return;
   }
 
-  const current = await currentSystem(runner);
-  const { allowedFiles: extraAllowedFiles, system } = await packageUpdateConfig(
-    current,
-    name,
-    runner
-  );
   const files = await changedFiles(runner);
-  assertOnlyChangedFiles(files, (file: string): boolean =>
-    packageAllowedFile(name, extraAllowedFiles, file)
-  );
-
-  const attr = `.#packages.${system}.${JSON.stringify(name)}`;
-  const newVersion = await nixEvalRaw(runner, `${attr}.version`);
+  assertOnlyChangedFiles(files, (file: string): boolean => file.startsWith(`packages/${name}/`));
+  const [metadata] = await discoverPackage(runner, [name]);
+  if (metadata === undefined) {
+    throw new UpdateError(`Missing updated package: ${name}`);
+  }
+  const { currentVersion: newVersion, changelog } = metadata;
   assertVersionAdvanced(name, currentVersion, newVersion, versionScheme);
-
   await writeOutput("updated", "true");
   await writeOutput("newVersion", newVersion);
-  const changelog = await run(runner, ["nix", "eval", "--raw", `${attr}.meta.changelog`], {
-    capture: true,
-    check: false
-  });
-  await writeOutput("changelog", changelog.code === 0 ? changelog.stdout : "");
+  await writeOutput("changelog", changelog ?? "");
 }
 
 async function main(args: readonly string[]): Promise<void> {

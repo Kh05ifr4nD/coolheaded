@@ -277,3 +277,63 @@ test(prereleaseName, (): void => {
     )
   );
 });
+
+const calendarLaw =
+  "calendar comparison preserves chronology and the two encodings agree on valid dates";
+test(calendarLaw, (): void => {
+  const lastYear = 9999;
+  const lastDay = 31;
+  const commonFebruary = 28;
+  const century = 100;
+  const cycle = 400;
+  const longMonth = 31;
+  const shortMonth = 30;
+  const date = fc.tuple(
+    fc.integer({ max: lastYear, min: 0 }),
+    fc.integer({ max: 12, min: 1 }),
+    fc.integer({ max: lastDay, min: 1 })
+  );
+  type Parts = readonly [number, number, number];
+  function checkDate([year, month, day]: Parts): string | null {
+    const leap = year % 4 === 0 && (year % century !== 0 || year % cycle === 0);
+    const lengths = [
+      longMonth,
+      commonFebruary + Number(leap),
+      longMonth,
+      shortMonth,
+      longMonth,
+      shortMonth,
+      longMonth,
+      longMonth,
+      shortMonth,
+      longMonth,
+      shortMonth,
+      longMonth
+    ];
+    const valid = day <= (lengths[month - 1] ?? 0);
+    const text = [
+      year.toString().padStart(4, "0"),
+      month.toString().padStart(2, "0"),
+      day.toString().padStart(2, "0")
+    ].join(".");
+    const unstable = `0-unstable-${text.replaceAll(".", "-")}`;
+    assertEquals(calendarVersionScheme.isValid(text), valid);
+    assertEquals(calendarVersionScheme.isValid(unstable), valid);
+    if (valid) {
+      assertEquals(compareCalendarVersions(text, unstable), 0);
+      return text;
+    }
+    return null;
+  }
+  assertProperty(
+    defineReplayTarget("tests/pure/core/version.test.ts", calendarLaw),
+    fc.property(date, date, (left: Parts, right: Parts): void => {
+      const first = checkDate(left);
+      const second = checkDate(right);
+      if (first !== null && second !== null) {
+        const difference = left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+        assertEquals(compareCalendarVersions(first, second), Math.sign(difference));
+      }
+    })
+  );
+});
