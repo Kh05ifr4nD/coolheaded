@@ -1,0 +1,9 @@
+{
+  "version": "1.2.0",
+  "rev": "125e55d85ea9b099bdbd2672aae1d55f36b09304",
+  "platformPackageHashes": {
+    "aarch64-darwin": "sha256-Ej/MPDN1ykyGlPuAFN1cu9sLVFEqnLkS4wgP0uPZ2Es=",
+    "aarch64-linux": "sha256-mW0R85MjZ+4t/iR5cXDimLrZ0iDUs5lY0rGLlksWNO0=",
+    "x86_64-linux": "sha256-Sxljq07Rz5dhQtJxoD1WaAXMrjyXtqUrx27qjR+EcI0="
+  }
+}
