@@ -2,6 +2,7 @@
   "version": "2026.12.27",
   "binaryVersion": "0.2026.12.27.fb52791",
   "rev": "fb52791",
+  "packageHash": "sha256-uCpT1MTIGXf+B9tL0HoMz3j4VMBjJxxD1zmv5MzvLuA=",
   "platformPackageHashes": {
     "aarch64-darwin": "sha256-mqMQBsk+AQM5sD6rzuWBJeoekv3zGBai1QeIRi63IM0=",
     "aarch64-linux": "sha256-3b533a1dS3kMDK1We0WhRFuqs7wSM1F4eRRn9+Ij96I=",
