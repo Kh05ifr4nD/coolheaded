@@ -1,5 +1,6 @@
 {
   autoPatchelfHook,
+  callPackage,
   darwin,
   fetchurl,
   lib,
@@ -14,6 +15,7 @@
 let
   inherit (stdenv.hostPlatform) isDarwin isLinux system;
   pin = packageLib.readPin ./pin.json;
+  verusdoc = callPackage ./verusdoc.nix { inherit pin; };
   rustToolchainMeta = builtins.fromJSON (builtins.readFile ./rustToolchain.json);
   rustTarget = packageLib.releaseTarget "verus" packageLib.rustTargetTriples;
 
@@ -88,6 +90,7 @@ packageLib.mkGitHubReleaseBinaryPackage {
   expectedExecutables = [
     "cargo-verus"
     "verus"
+    "verusdoc"
   ];
 
   nativeBuildInputs = [
@@ -105,6 +108,7 @@ packageLib.mkGitHubReleaseBinaryPackage {
     runHook preInstall
 
     mkdir -p "$out/libexec/verus" "$out/bin"
+    ln -s "${verusdoc}/bin/verusdoc" "$out/bin/verusdoc"
     cp -a . "$out/libexec/verus/"
     rm -f "$out/libexec/verus/macos_allow_gatekeeper.sh"
     chmod +x \
@@ -132,13 +136,32 @@ packageLib.mkGitHubReleaseBinaryPackage {
     '';
 
   installCheck.extra = ''
-    sample="$TMPDIR/ok.rs"
+    cd "$TMPDIR"
+    sample=ok.rs
     cat > "$sample" <<'EOF'
     use vstd::prelude::*;
-    verus! { proof fn ok() ensures 1 + 1 == 2 {} }
+    verus! { pub fn ok() -> (r: u8) ensures r == 2 { 1 + 1 } }
     fn main() {}
     EOF
     "$out/bin/verus" "$sample"
+
+    verusLib="$out/libexec/verus"
+    RUSTC_BOOTSTRAP=1 VERUSDOC=1 "${effectiveRustToolchain}/bin/rustdoc" \
+      --edition=2021 --crate-type=lib --cfg verus_keep_ghost --cfg verus_keep_ghost_body \
+      -L "dependency=$verusLib" \
+      --extern "verus_builtin=$verusLib/libverus_builtin.rlib" \
+      --extern "verus_builtin_macros=$verusLib/libverus_builtin_macros${stdenv.hostPlatform.extensions.sharedLibrary}" \
+      --extern "verus_state_machines_macros=$verusLib/libverus_state_machines_macros${stdenv.hostPlatform.extensions.sharedLibrary}" \
+      --extern "vstd=$verusLib/libvstd.rlib" \
+      -Zcrate-attr='feature(register_tool)' -Zcrate-attr='register_tool(verus)' \
+      -Zcrate-attr='register_tool(verifier)' -Zcrate-attr='register_tool(verusfmt)' "$sample"
+    page=doc/ok/fn.ok.html
+    grep -q verusdoc_special_attr "$page"
+    "$out/bin/verusdoc"
+    grep -q 'class="verus-spec-keyword">ensures<' "$page"
+    if grep -q verusdoc_special_attr "$page"; then
+      failCheck "verusdoc left unprocessed specification markers"
+    fi
   '';
 
   passthru.updateVersionScheme = "calendar";

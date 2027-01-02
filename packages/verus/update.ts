@@ -1,6 +1,8 @@
 import type { HttpClient, JsonClient } from "coolheaded/core/httpClient.ts";
 import {
   UpdateError,
+  commandOutput,
+  readTextFile,
   runUpdateScript,
   scriptPath,
   updateNewerPinVersion,
@@ -13,16 +15,20 @@ import {
   releaseHashConfig,
   releaseUrlsFromTargets
 } from "coolheaded/update/release.ts";
+import type { CommandRunner } from "coolheaded/core/commandRunner.ts";
 import { Effect } from "effect";
 import { SYSTEM_TARGETS } from "coolheaded/system/target.ts";
 import { calendarVersionScheme } from "coolheaded/core/version.ts";
 import { gitHubHeaders } from "coolheaded/source/githubVersion.ts";
 import { isRecord } from "coolheaded/core/record.ts";
+import { parseSriHash } from "coolheaded/pin/sriHash.ts";
 import { serializePinJson } from "coolheaded/pin/json.ts";
+import { withTemporaryDirectory } from "coolheaded/core/temporaryDirectory.ts";
 
 const OWNER = "verus-lang";
 const REPO = "verus";
 const PIN_FILE_PATH = scriptPath("pin.json", import.meta.url);
+const CARGO_LOCK_FILE_PATH = scriptPath("Cargo.lock", import.meta.url);
 const RUST_TOOLCHAIN_FILE_PATH = scriptPath("rustToolchain.json", import.meta.url);
 const REQUEST_TIMEOUT_MS = 30_000;
 const JSON_INDENT = 2;
@@ -220,14 +226,14 @@ function parseRustManifest(
 }
 
 function fetchRustToolchainConfig(
-  binaryVersion: string,
+  sourcePath: string,
   httpClient: HttpClient
 ): Effect.Effect<RustToolchainConfig, Error> {
   return Effect.gen(function* loadToolchain(): Effect.fn.Return<RustToolchainConfig, Error> {
-    const toolchainUrl = `https://raw.githubusercontent.com/${OWNER}/${REPO}/release/${binaryVersion}/rust-toolchain.toml`;
-    const toolchainText = yield* fetchText(toolchainUrl, httpClient);
-    const toolchainDocument = yield* parseTomlDocument(toolchainText, toolchainUrl);
-    const channel = yield* parseRustChannel(toolchainDocument, toolchainUrl);
+    const toolchainPath = `${sourcePath}/rust-toolchain.toml`;
+    const toolchainText = yield* readTextFile(toolchainPath);
+    const toolchainDocument = yield* parseTomlDocument(toolchainText, toolchainPath);
+    const channel = yield* parseRustChannel(toolchainDocument, toolchainPath);
 
     const manifestUrl = `https://static.rust-lang.org/dist/channel-rust-${channel}.toml`;
     const manifestText = yield* fetchText(manifestUrl, httpClient);
@@ -248,9 +254,61 @@ function serializeRustToolchain(config: Readonly<RustToolchainConfig>): string {
   )}\n`;
 }
 
+function fetchVerusSource(
+  binaryVersion: string,
+  runner: CommandRunner
+): Effect.Effect<{ readonly hash: string; readonly path: string }, UpdateError> {
+  return Effect.gen(function* loadSource() {
+    const output = yield* commandOutput(runner, "nix", [
+      "store",
+      "prefetch-file",
+      "--json",
+      "--unpack",
+      "--name",
+      "source",
+      `https://codeload.github.com/${OWNER}/${REPO}/tar.gz/refs/tags/release/${binaryVersion}`
+    ]);
+    return yield* Effect.try({
+      catch: (): UpdateError => new UpdateError("Invalid Verus source prefetch output"),
+      try: () => {
+        const result: unknown = JSON.parse(output);
+        if (!isRecord(result) || typeof result["storePath"] !== "string") {
+          throw new UpdateError("Missing Verus source path");
+        }
+        return { hash: parseSriHash(result["hash"]), path: result["storePath"] };
+      }
+    });
+  });
+}
+
+function verusdocLock(sourcePath: string, runner: CommandRunner): Effect.Effect<string, Error> {
+  return withTemporaryDirectory((directory) =>
+    Effect.zipRight(
+      commandOutput(
+        runner,
+        "nix",
+        [
+          "shell",
+          "--inputs-from",
+          scriptPath("../..", import.meta.url),
+          "nixpkgs#cargo",
+          "nixpkgs#yq-go",
+          "-c",
+          "bash",
+          scriptPath("workspace.sh", import.meta.url),
+          `${sourcePath}/source`
+        ],
+        directory
+      ),
+      readTextFile(`${directory}/Cargo.lock`)
+    )
+  );
+}
+
 function updateVerusRelease(
   release: Readonly<VerusRelease>,
-  httpClient: HttpClient
+  httpClient: HttpClient,
+  runner: CommandRunner
 ): Effect.Effect<void, Error> {
   return Effect.gen(function* writeVerusPins(): Effect.fn.Return<void, Error> {
     const urls = releaseUrlsFromTargets(
@@ -258,14 +316,21 @@ function updateVerusRelease(
       (target: string): string =>
         `https://github.com/${OWNER}/${REPO}/releases/download/release/${release.binaryVersion}/verus-${release.binaryVersion}-${target}.zip`
     );
-    const [toolchain, hashConfig] = yield* Effect.all([
-      fetchRustToolchainConfig(release.binaryVersion, httpClient),
-      releaseHashConfig(release.version, urls, "sha256Digest", httpClient)
-    ]);
+    const source = yield* fetchVerusSource(release.binaryVersion, runner);
+    const [toolchain, hashConfig, lock] = yield* Effect.all(
+      [
+        fetchRustToolchainConfig(source.path, httpClient),
+        releaseHashConfig(release.version, urls, "sha256Digest", httpClient),
+        verusdocLock(source.path, runner)
+      ],
+      { concurrency: "unbounded" }
+    );
 
     yield* writeTextFiles({
+      [CARGO_LOCK_FILE_PATH]: lock,
       [PIN_FILE_PATH]: serializePinJson({
         binaryVersion: release.binaryVersion,
+        packageHash: source.hash,
         platformPackageHashes: hashConfig.platformPackageHashes,
         rev: release.rev,
         version: release.version
@@ -278,7 +343,8 @@ function updateVerusRelease(
 function updateVerusProgram(
   args: readonly string[],
   jsonClient: JsonClient,
-  httpClient: HttpClient
+  httpClient: HttpClient,
+  runner: CommandRunner
 ): Effect.Effect<void, Error> {
   let cachedReleases: readonly VerusRelease[] | null = null;
   function loadReleases(): Effect.Effect<readonly VerusRelease[], Error> {
@@ -308,13 +374,13 @@ function updateVerusProgram(
           );
           return release === undefined
             ? Effect.fail(new UpdateError(`No stable Verus release found for version ${version}`))
-            : updateVerusRelease(release, httpClient);
+            : updateVerusRelease(release, httpClient, runner);
         }
       ),
     calendarVersionScheme
   );
 }
 
-void runUpdateScript(import.meta.url, (args) =>
-  updateVerusProgram(args, fetchJsonClient, fetchHttpClient)
+void runUpdateScript(import.meta.url, (args, runner) =>
+  updateVerusProgram(args, fetchJsonClient, fetchHttpClient, runner)
 );
